@@ -1,0 +1,240 @@
+# How Sunset finds, shows and launches games
+
+Sunset doesn't download a game list. Every game is a file it found in your ROM folders. The **folder** a file sits in
+decides its console, and the **emulator** is only picked at the moment you press A.
+
+```mermaid
+flowchart LR
+    FOLDERS["ROM folders<br/>on your device"] --> SCANNER
+    subgraph SUNSET ["Sunset"]
+        SCANNER["Scanner"] --> DB[("Library<br/>database")]
+        DB --> VIEW["Games view<br/>tiles or carousel"]
+        VIEW -->|"press A"| PICK["Pick an<br/>emulator"]
+    end
+    SGDB["SteamGridDB<br/>(optional)"] -.->|"covers"| DB
+    PICK --> EMULATORS["Emulator app<br/>RetroArch, DuckStation, ..."]
+```
+
+---
+
+## 1. Finding games
+
+Sunset reads the ROM folders you chose in the first-run setup or in `Settings > Library`. Inside each one it expects
+**one folder per system**, named as in ES-DE:
+
+```
+ROMs/                                   <- the folder you picked
+├── gba/                                -> Game Boy Advance
+│   └── Advance Wars (USA).gba          -> "Advance Wars"
+├── psx/                                -> PlayStation
+│   └── Final Fantasy VII/              (subfolders are fine, up to 3 levels)
+│       └── Final Fantasy VII (USA) (Disc 1).cue
+├── ps2/                                -> PlayStation 2
+│   └── God of War.iso
+├── my stuff/                           x not a system name: skipped
+└── notes.txt                           x not inside a system folder: skipped
+```
+
+The scanner (`data/RomScanner.kt`) only enters folders named after a known system (`gba`, `psx`, `ps2`, `gc`, ...).
+Inside them it skips hidden files (names starting with a dot) and files whose extension doesn't belong to that system:
+
+```mermaid
+flowchart LR
+    A["Folder inside your<br/>ROM folder"] --> B{"System<br/>name?"}
+    B -->|no| X1["Skipped"]
+    B -->|yes| C["Each file in it,<br/>up to 3 levels deep"]
+    C --> D{"Hidden?"}
+    D -->|yes| X2["Skipped"]
+    D -->|no| E{"Allowed<br/>extension?"}
+    E -->|no| X3["Skipped"]
+    E -->|yes| G["Game: system from the folder,<br/>title from the file name"]
+```
+
+Folder names are matched ignoring upper and lower case, and most systems accept several names. The full list is in
+`data/Platforms.kt`. Some examples:
+
+| System | Folder names | File extensions |
+|---|---|---|
+| Game Boy Advance | `gba` | `gba zip 7z` |
+| PlayStation | `psx ps1 psone playstation` | `cue chd iso pbp m3u` |
+| PlayStation 2 | `ps2` | `iso chd cso gz` |
+| Nintendo GameCube | `gc gamecube` | `iso gcm rvz ciso gcz wia tgc` |
+| Nintendo Switch | `switch nsw` | `nsp xci nro` |
+
+### Titles
+
+The title comes from the file name: the extension and anything in `( )` or `[ ]` are removed, underscores become
+spaces, and an article at the end moves to the front.
+
+| File name | Title |
+|---|---|
+| `Advance Wars (USA).gba` | Advance Wars |
+| `Legend of Zelda, The (USA).sfc` | The Legend of Zelda |
+| `Super_Mario_Bros_[!].nes` | Super Mario Bros |
+| `Final Fantasy VII (USA) (Disc 1).cue` | Final Fantasy VII |
+
+You can rename any game later from its edit menu (X or long-press). Your title is kept on every future scan.
+
+### When a scan runs
+
+- When Sunset starts.
+- When you return to it, if the last scan is more than 30 seconds old.
+- When you add or remove a ROM folder, or restore a backup.
+- When you press `Settings > Rescan library`.
+
+---
+
+## 2. Keeping the library up to date
+
+A scan doesn't rebuild the library. It compares what's on storage with the database, **by file path**
+(`data/LibraryRepository.kt`):
+
+```mermaid
+flowchart TD
+    SCAN["Files found on storage"] --> CMP{"Same path in<br/>the database?"}
+    CMP -->|"only on storage"| ADD["Added as a new game"]
+    CMP -->|"in both"| KEEP["Kept, with your title, favorite,<br/>cover and collections"]
+    CMP -->|"only in the database"| GONE{"Folder<br/>readable?"}
+    GONE -->|yes| DEL["Removed from the library<br/>and from its collections"]
+    GONE -->|"no, e.g. SD card out"| WAIT["Kept until the folder<br/>can be read again"]
+```
+
+---
+
+## 3. How it knows the console
+
+The **folder decides the console**; the extension only filters which files count. The same kind of file can belong
+to different systems:
+
+| File | System |
+|---|---|
+| `ROMs/psp/Game.iso` | PlayStation Portable |
+| `ROMs/ps2/Game.iso` | PlayStation 2 |
+| `ROMs/gc/Game.iso` | Nintendo GameCube |
+
+Each game is saved with that system's id (`platformId`, for example `gba`). The grey line on a tile ("Game Boy
+Advance") is that system's name.
+
+---
+
+## 4. From the database to the tiles
+
+All games are rows in one database table. The app watches that table, so any change (a scan, a rename, a downloaded
+cover) shows up on screen right away.
+
+```mermaid
+flowchart TD
+    DB[("Database<br/>games table")] -->|"every change"| ROOT["SunsetRoot:<br/>keep games-view entries"]
+    ROOT --> FILTER["GamesScreen:<br/>filter by the selected pill,<br/>then sort"]
+    FILTER --> STYLE{"Menu<br/>style"}
+    STYLE -->|Tiles| TILES["TileRow"]
+    STYLE -->|Carousel| CAROUSEL["Carousel"]
+    TILES --> CARD["One GameCard per game"]
+    CAROUSEL --> CARD
+    CARD --> COVER{"Cover?"}
+    COVER -->|yes| IMG["Cover image"]
+    COVER -->|no| TEXT["System name<br/>and title as text"]
+```
+
+- **Games view entries:** every ROM, plus any Android apps you moved into the games view.
+- **Pills**, in this order: All, Favorites (if any), your collections that have games, one pill per system that has
+  games, and Apps (if any apps are in the games view). L1 / R1 move between them.
+- **Sort order** (`Settings > Sort order`): recently played, A-Z, or recently added.
+- **Tiles** (`ui/TilesView.kt`) show as many equal tiles as fit, with an outline on the selected one. **Carousel**
+  keeps the selected game in the middle.
+- **Covers** come from SteamGridDB once you enter an API key in `Settings > Artwork`. Sunset searches by title, saves
+  the image on the device (`data/ArtworkRepository.kt`) and keeps it in memory (`ui/CoverImage.kt`), so covers work
+  offline. Without a cover, a tile shows the system name and the title as text.
+
+---
+
+## 5. Choosing the emulator
+
+The emulator isn't stored with the game. It's decided each time you press A (`MainViewModel.launchGame`):
+
+```mermaid
+flowchart TD
+    A["You press A"] --> B{"ROM?"}
+    B -->|"no: app or shortcut"| APP["Open the app"]
+    B -->|yes| C{"1. Chosen<br/>for this game?"}
+    C -->|yes| USE["Use that emulator"]
+    C -->|no| D{"2. Chosen<br/>for this system?"}
+    D -->|yes| USE
+    D -->|no| E{"3. One from the<br/>list installed?"}
+    E -->|yes| FIRST["Use the first<br/>installed one"]
+    E -->|no| ERR["Message:<br/>No emulator installed"]
+    USE --> BUILD["Build the launch request<br/>EmulatorLauncher.kt"]
+    FIRST --> BUILD
+    BUILD --> OPEN["Android opens the<br/>emulator with the game"]
+```
+
+1. **Chosen for this game:** edit the game, then **Emulator**. It's only used while it's installed and suits the game's
+   system.
+2. **Chosen for this system:** `Settings > Emulators`, then the system.
+3. **The system's preference list** in `data/Platforms.kt`: the first one that's installed wins. For PlayStation:
+   DuckStation, then RetroArch (64-bit), then RetroArch.
+
+More details:
+
+
+- **Installed emulators** are found by asking Android's package manager for each emulator's package name, when Sunset
+  starts and every time you come back to it. RetroArch only counts for systems that have a RetroArch core listed.
+- **Settings only lets you choose installed emulators.** If you uninstall a chosen one later, launching shows an
+  error until you pick another.
+- **How each emulator is started** (which app screen to open and how the game file is handed over) is defined in
+  `data/Emulators.kt`.
+
+### What happens when you press A
+
+```mermaid
+sequenceDiagram
+    actor You
+    participant Games as Games view
+    participant VM as MainViewModel
+    participant Android
+    participant Emu as Emulator
+    You->>Games: Press A
+    Note over Games: Launch animation, 0.3 s
+    Games->>VM: launchGame(game)
+    Note over VM: Pick the emulator
+    VM->>Android: Start the emulator with the game file
+    Android->>Emu: Open
+    Note over VM: Save "last played" for sorting
+    Emu-->>You: The game runs
+```
+
+If the emulator can't be started, Sunset shows a message, the launch animation fades out after about 2.5 seconds, and
+the details go to `Settings > About > Copy debug info`.
+
+---
+
+## 6. Limits
+
+- **A misnamed folder hides its games.** Because the folder decides the console, a folder called `playstation1` (not
+  in the list) is skipped instead of being guessed.
+- **Games are identified by their full path.** If the SD card shows up under a different path, or you rename a folder,
+  those games are removed and added again, and their edits, favorites, covers and collections are lost.
+- **Multi-disc games appear more than once**, because `.m3u`, `Disc 1.cue` and `Disc 2.cue` all match and all clean to
+  the same title.
+- **Arcade games keep their short file names**, such as "sf2".
+- **Articles only move when they end the title.** `Legend of Zelda, The - Ocarina of Time` stays as it is.
+- **The launch details for most standalone emulators haven't been tested yet** and differ from ES-DE's (see
+  [codebase-analysis.md](codebase-analysis.md), section 5.3).
+
+---
+
+## Where the code lives
+
+| Step | File |
+|---|---|
+| Systems, folder names, extensions, preference lists | `data/Platforms.kt` |
+| Scanning folders and cleaning titles | `data/RomScanner.kt` |
+| Comparing scans with the database | `data/LibraryRepository.kt` |
+| The games table | `data/Game.kt`, `data/GameDao.kt` |
+| Filtering, pills and sorting | `ui/GamesScreen.kt` |
+| Tiles | `ui/TilesView.kt` |
+| Covers | `data/ArtworkRepository.kt`, `ui/CoverImage.kt` |
+| Choosing the emulator | `MainViewModel.kt` (`launchGame`), `data/Emulators.kt` (`resolve`) |
+| Building the launch request | `data/EmulatorLauncher.kt` |
+
+All paths are under `app/src/main/kotlin/io/github/davidleonel/sunset/`.

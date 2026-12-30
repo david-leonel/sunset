@@ -6,6 +6,26 @@ carousel or a row of tiles, starts games in external emulators, and can be your 
 How the code is organized, its known problems and the plan for it are in
 [docs/codebase-analysis.md](docs/codebase-analysis.md).
 
+## How it works
+
+Every game is a file Sunset finds in your ROM folders. The folder a file sits in decides its console (`gba/`,
+`psx/`, ...), and the emulator is picked when you press A.
+
+```mermaid
+flowchart LR
+    FOLDERS["ROM folders<br/>on your device"] --> SCANNER
+    subgraph SUNSET ["Sunset"]
+        SCANNER["Scanner"] --> DB[("Library<br/>database")]
+        DB --> VIEW["Games view<br/>tiles or carousel"]
+        VIEW -->|"press A"| PICK["Pick an<br/>emulator"]
+    end
+    SGDB["SteamGridDB<br/>(optional)"] -.->|"covers"| DB
+    PICK --> EMULATORS["Emulator app<br/>RetroArch, DuckStation, ..."]
+```
+
+The full explanation, with diagrams for scanning, keeping the library up to date, showing the tiles and choosing the
+emulator, is in [docs/how-games-work.md](docs/how-games-work.md).
+
 ## Building
 
 Requirements: JDK 17 or newer and the Android SDK with platform 37.2 (Android Studio installs both).
