@@ -27,7 +27,7 @@ GitLab master branch).
 | Build | Gradle, Android Gradle Plugin, KSP | Gradle 9.9.4, AGP 9.5.3, KSP 2.3.16 |
 | UI | Jetpack Compose, Material 3, Material Icons core | Compose BOM 2026.12.00 |
 | State | AndroidViewModel + Kotlin `StateFlow` | lifecycle 2.11.1 |
-| Database | Room (SQLite), one table | 2.8.5, schema version 1 |
+| Database | Room (SQLite): games, collections, collection entries; schemas exported to `app/schemas` | 2.8.5, schema version 4 |
 | Settings | `SharedPreferences` (lists stored as JSON strings) | - |
 | Networking | `HttpURLConnection` + `org.json` (hand-written client) | - |
 | Images | Hand-written `LruCache` caches + `BitmapFactory`; Coil only in the artwork picker | Coil 3.7.0 |
@@ -47,7 +47,8 @@ app/src/main/kotlin/io/github/davidleonel/sunset/
   MainViewModel.kt         All app state and actions (~700 lines): scan, launch, artwork, settings, backup
 
   data/
-    Game.kt, GameDao.kt, AppDatabase.kt   Room entity, queries, database
+    Game.kt, GameDao.kt, AppDatabase.kt   Room entity, queries, database (with its migrations)
+    GameCollection.kt, CollectionDao.kt   User collections: tables and queries
     Prefs.kt               Every setting (SharedPreferences), backup export/import of settings
     Platforms.kt           25 systems: folder names, extensions, emulator preference order, RetroArch core
     Emulators.kt           20 emulator definitions: package, activity, action, data/extras templates
@@ -69,7 +70,8 @@ app/src/main/kotlin/io/github/davidleonel/sunset/
     TilesView.kt           Tile-row layout
     Dock.kt                Bottom dock (up to 8 apps + Apps + Settings), its dialogs
     AppsScreen.kt          Grid of apps and shortcuts
-    EditGameDialog.kt      Rename, favorite, per-game emulator, artwork, move/uninstall
+    EditGameDialog.kt      Rename, favorite, collections, per-game emulator, artwork, move/uninstall
+    CollectionDialogs.kt   Pick a game's collections, name a collection, manage collections (Settings)
     ArtworkPickerDialog.kt Browse SteamGridDB covers
     SettingsScreen.kt      All settings (one long list + dialogs)
     SetupScreen.kt         First-run wizard with live previews
@@ -100,7 +102,7 @@ app/src/main/kotlin/io/github/davidleonel/sunset/
 
 ### 4.2 Data model
 
-Everything shown in the launcher is one row in a single Room table, `games`:
+Everything shown in the launcher is one row in the Room table `games`:
 
 | Field | Meaning |
 |---|---|
@@ -110,6 +112,11 @@ Everything shown in the launcher is one row in a single Room table, `games`:
 | `artworkUri`, `heroUri` | `file://` paths to images in the app's private storage |
 | `inGames`, `hidden` | Shown in the games view (true) or on the Apps page; hidden from the Apps page |
 | `favorite`, `emulatorId`, `lastPlayed`, `addedAt` | Favorites, per-game emulator, sorting data |
+
+Collections use two more tables: `collections` (id, unique name, created time) and `collection_entries` (collection id,
+game id, added time). A game can be in any number of collections. Both foreign keys cascade, so deleting a collection
+or a game (for example when its file disappears and the library is rescanned) removes its entries, never other games.
+`MainViewModel.collections` combines both tables into a list of `CollectionInfo` (name plus game ids).
 
 Settings live in `SharedPreferences` through `Prefs`: ROM folders (JSON list of path + folder-picker URI), API key,
 all toggles and enums, dock order (JSON list of ids), per-platform emulator choice (`emu_<platform>`), and the
@@ -182,13 +189,13 @@ frontends also rely on.
   them. It collects about 25 `StateFlow`s from the ViewModel and passes them down as parameters (`SettingsScreen` takes
   about 50).
 - Back never closes the app (it is a home screen); it returns to the games view.
-- **Games view:** platform pills (All, Favorites, each detected system, Apps), sort order (recent, A-Z, added), and one
-  of two layouts:
+- **Games view:** platform pills (All, Favorites, each collection with games in the view, each detected system, Apps),
+  sort order (recent, A-Z, added), and one of two layouts:
   - *Carousel:* `HorizontalPager`; cards scale and dim with distance from the center.
   - *Tiles:* `LazyRow` of equal tiles with an outline on the selection, plus the dock.
-- **Edit dialog:** rename, favorite, per-game emulator, find artwork online / pick local image / remove, move back to
-  Apps, uninstall.
-- **Settings:** library folders, permission, rescan, artwork key, home app, hidden apps, background, display and
+- **Edit dialog:** rename, favorite, collections (tick boxes plus "New collection"), per-game emulator, find artwork
+  online / pick local image / remove, move back to Apps, uninstall.
+- **Settings:** library folders, permission, rescan, collections (create, rename, delete), artwork key, home app, hidden apps, background, display and
   controls, per-platform emulators, emulator status, backup, setup again, debug info.
 - **Setup wizard:** up to 14 pages with live previews. Choices are saved immediately, so "Skip" keeps them.
 
@@ -217,10 +224,10 @@ frontends also rely on.
 
 ### 4.11 Backup and restore
 
-- One ZIP: `backup.json` (all settings except the API key and the "tried" lists, plus every library row) and the
-  artwork files.
-- Restore replaces settings, then replaces the library inside a database transaction, and deletes artwork the backup
-  doesn't use. ZIP entry names are reduced to plain file names, so a crafted ZIP can't write elsewhere.
+- One ZIP: `backup.json` (all settings except the API key and the "tried" lists, every library row, and every
+  collection with its game ids) and the artwork files.
+- Restore replaces settings, then replaces the library and collections inside a database transaction (entries that
+  point at a missing game or collection are skipped), and deletes artwork the backup doesn't use. ZIP entry names are reduced to plain file names, so a crafted ZIP can't write elsewhere.
 - Folder permissions can't be backed up (Android ties them to the install), so ROM folders must be picked again after a
   reinstall.
 
@@ -261,7 +268,7 @@ frontends also rely on.
 | M7 | Artwork matching takes the first SteamGridDB result for the title, with no platform hint. One source only, and it needs an API key. | Wrong covers for common titles ("Tetris", remakes, ports). |
 | M8 | "Already tried" lists are `SharedPreferences` string sets that grow forever and are rewritten on every change. | Minor slowness and clutter; belongs in the database. |
 | M9 | Scans and artwork downloads run in the ViewModel scope. | They stop whenever Android kills the launcher, which happens often while heavy games run. |
-| M10 | No tests, no CI, Room `exportSchema = false`, release build not minified. | Regressions go unnoticed; database migrations can't be verified. |
+| M10 | No automated tests, no CI, release build not minified. Room schemas are exported, but no migration test runs them. | Regressions go unnoticed until someone tries the app. |
 
 **Low**
 
@@ -324,6 +331,8 @@ data, and changing the language would fix neither.
 Done in 0.1.0: own package id and name, current toolchain (section 2), Gradle wrapper, Kotlin sources under
 `src/main/kotlin`, a fresh database schema.
 
+Done since: user collections (database version 4, Room schema export, migrations from version 1 and from version 3 of early development builds).
+
 Next steps, in priority order (the first two decide whether games launch):
 
 1. **Emulator and system definitions as data.** A JSON file in the app's assets, overridable by a user file on
@@ -335,8 +344,7 @@ Next steps, in priority order (the first two decide whether games launch):
    directly, which removes the six-places-per-setting pattern.
 4. **One ViewModel per screen** (Games, Apps, Settings, Setup) on top of repositories, and Navigation Compose with
    type-safe routes. Manual dependency injection is enough at this size; Hilt is optional.
-5. **Database:** schema export on, migration tests, separate tables for artwork attempts and collections, filtering and
-   sorting in SQL, and a stable ROM identity (path relative to the ROM folder plus volume, optional file hash) so an SD
+5. **Database:** migration tests, a separate table for artwork attempts, filtering and sorting in SQL, and a stable ROM identity (path relative to the ROM folder plus volume, optional file hash) so an SD
    card path change keeps metadata.
 6. **Scanner:** group multi-disc games (the `.m3u` wins, its discs are hidden), skip `.bin` files that a `.cue`
    references, map arcade short names to full titles with a MAME/FBNeo name list, optionally import ES-DE
@@ -357,7 +365,8 @@ Next steps, in priority order (the first two decide whether games launch):
 
 **Library**
 - Search with a gamepad-friendly on-screen keyboard.
-- Custom collections, a "Continue playing" row, filters (genre, unplayed, favorites).
+- A "Continue playing" row, filters (genre, unplayed, favorites).
+- Collections: custom order inside a collection (for example by release), cover art for the collection itself.
 - Duplicate and multi-disc merging, region preference.
 
 **Metadata**

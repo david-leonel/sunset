@@ -19,7 +19,10 @@ import io.github.davidleonel.sunset.data.SortOrder
 import io.github.davidleonel.sunset.data.ArtworkRepository
 import io.github.davidleonel.sunset.data.BackgroundPalette
 import io.github.davidleonel.sunset.data.BackgroundStyle
+import io.github.davidleonel.sunset.data.CollectionEntry
+import io.github.davidleonel.sunset.data.CollectionInfo
 import io.github.davidleonel.sunset.data.EmulatorLauncher
+import io.github.davidleonel.sunset.data.GameCollection
 import io.github.davidleonel.sunset.data.Emulators
 import io.github.davidleonel.sunset.data.Game
 import io.github.davidleonel.sunset.data.GameKind
@@ -39,6 +42,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
@@ -47,6 +51,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val app = application as SunsetApplication
     private val prefs = app.prefs
     private val dao = app.database.gameDao()
+    private val collectionDao = app.database.collectionDao()
     private val library = LibraryRepository(dao)
     private val appSync = AppSync(app, dao)
     private val artwork = ArtworkRepository(app, dao, prefs)
@@ -55,6 +60,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     /** null while the database is still loading. */
     val games: StateFlow<List<Game>?> =
         dao.observeAll().stateIn(viewModelScope, SharingStarted.Eagerly, null)
+
+    /** The user's collections in A-Z order, each with the ids of its games. */
+    val collections: StateFlow<List<CollectionInfo>> =
+        combine(collectionDao.observeCollections(), collectionDao.observeEntries()) { collections, entries ->
+            val byCollection = entries.groupBy({ it.collectionId }, { it.gameId })
+            collections.map { CollectionInfo(it.id, it.name, byCollection[it.id].orEmpty().toSet()) }
+        }.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
     private val _romRoots = MutableStateFlow(prefs.romRoots)
     val romRoots: StateFlow<List<RomRoot>> = _romRoots.asStateFlow()
@@ -386,6 +398,59 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch { dao.setEmulator(game.id, emulatorId) }
     }
 
+    // ---------------------------------------------------------------- collections
+
+    /** The collection already called [name] (ignoring case), other than [exceptId]. */
+    private fun collectionNamed(name: String, exceptId: Long? = null): CollectionInfo? =
+        collections.value.firstOrNull { it.id != exceptId && it.name.equals(name, ignoreCase = true) }
+
+    /** Creates a collection, and puts [addGame] in it straight away if given. */
+    fun createCollection(name: String, addGame: Game? = null) {
+        val trimmed = name.trim()
+        if (trimmed.isEmpty()) return
+        collectionNamed(trimmed)?.let {
+            say("There is already a collection called \"${it.name}\"")
+            return
+        }
+        viewModelScope.launch {
+            val id = collectionDao.insert(GameCollection(name = trimmed))
+            if (id < 0) {
+                say("There is already a collection called \"$trimmed\"")
+                return@launch
+            }
+            if (addGame != null) collectionDao.addEntry(CollectionEntry(collectionId = id, gameId = addGame.id))
+            say(if (addGame != null) "Added ${addGame.title} to $trimmed" else "Collection \"$trimmed\" created")
+        }
+    }
+
+    fun renameCollection(collection: CollectionInfo, name: String) {
+        val trimmed = name.trim()
+        if (trimmed.isEmpty() || trimmed == collection.name) return
+        collectionNamed(trimmed, exceptId = collection.id)?.let {
+            say("There is already a collection called \"${it.name}\"")
+            return
+        }
+        viewModelScope.launch { collectionDao.rename(collection.id, trimmed) }
+    }
+
+    /** Deletes the collection only. Its games stay in the library. */
+    fun deleteCollection(collection: CollectionInfo) {
+        viewModelScope.launch {
+            collectionDao.delete(collection.id)
+            say("Collection \"${collection.name}\" deleted")
+        }
+    }
+
+    fun setInCollection(game: Game, collectionId: Long, inCollection: Boolean) {
+        viewModelScope.launch {
+            if (inCollection) {
+                collectionDao.addEntry(CollectionEntry(collectionId = collectionId, gameId = game.id))
+            } else {
+                collectionDao.removeEntry(collectionId, game.id)
+            }
+        }
+    }
+
     // ---------------------------------------------------------------- artwork
 
     suspend fun searchArtwork(term: String): List<SgdbGame> = artwork.search(term)
@@ -685,6 +750,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             appendLine("ROM folders: " + _romRoots.value.joinToString { it.path + if (it.uri == null) " (no folder permission)" else "" }.ifEmpty { "none" })
             appendLine("Games view: ${library.size} entries (${library.count { it.kind == GameKind.ROM }} ROMs), " +
                 "${library.count { it.artworkUri != null }} with covers, ${library.count { it.heroUri != null }} with background images")
+            appendLine("Collections: ${collections.value.size} (" +
+                "${collections.value.sumOf { it.gameIds.size }} entries)")
             appendLine("Settings: menu=${_menuStyle.value}, sort=${_sortOrder.value}, background=${_backgroundStyle.value}/${_backgroundPalette.value}, " +
                 "square=${_squareArt.value}, titles=${_showTitles.value}, dock=${_showDock.value}, hints=${_showHints.value}, swapAB=${_swapAB.value}")
             appendLine()

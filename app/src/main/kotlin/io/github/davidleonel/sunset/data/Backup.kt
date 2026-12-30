@@ -28,6 +28,7 @@ class Backup(
     private val prefs: Prefs,
 ) {
     private val dao = database.gameDao()
+    private val collectionDao = database.collectionDao()
     private val folder get() = File(context.filesDir, "artwork").apply { mkdirs() }
 
     /** Writes the backup to [target]. Returns how many library entries were saved. */
@@ -63,11 +64,25 @@ class Backup(
                     .put("emulatorId", game.emulatorId ?: JSONObject.NULL),
             )
         }
+        // Collections with the ids of their games (the ids above are kept on restore).
+        val gamesByCollection = collectionDao.allEntries().groupBy({ it.collectionId }, { it.gameId })
+        val collectionArray = JSONArray()
+        for (collection in collectionDao.allCollections()) {
+            collectionArray.put(
+                JSONObject()
+                    .put("id", collection.id)
+                    .put("name", collection.name)
+                    .put("createdAt", collection.createdAt)
+                    .put("games", JSONArray(gamesByCollection[collection.id].orEmpty())),
+            )
+        }
+
         val root = JSONObject()
             .put("format", 1)
             .put("app", AppInfo.VERSION)
             .put("prefs", prefs.exportJson())
             .put("games", gameArray)
+            .put("collections", collectionArray)
 
         val output = context.contentResolver.openOutputStream(target, "wt")
             ?: throw IOException("Can't write to that file")
@@ -141,14 +156,37 @@ class Backup(
             )
         }
 
+        // Backups made before collections existed simply have none.
+        val collectionArray = root.optJSONArray("collections") ?: JSONArray()
+        val collections = mutableListOf<GameCollection>()
+        val entries = mutableListOf<CollectionEntry>()
+        for (index in 0 until collectionArray.length()) {
+            val item = collectionArray.optJSONObject(index) ?: continue
+            val name = item.optString("name").trim()
+            if (name.isEmpty() || !item.has("id")) continue
+            val id = item.getLong("id")
+            collections += GameCollection(id = id, name = name, createdAt = item.optLong("createdAt", System.currentTimeMillis()))
+            val gameIds = item.optJSONArray("games") ?: JSONArray()
+            for (g in 0 until gameIds.length()) entries += CollectionEntry(collectionId = id, gameId = gameIds.getLong(g))
+        }
+
         root.optJSONObject("prefs")?.let { prefs.importJson(it) }
         database.withTransaction {
+            collectionDao.deleteAll()
             dao.deleteAll()
             games.chunked(200).forEach { dao.insertAll(it) }
+            collectionDao.insertCollections(collections)
+            // Only link what really exists, otherwise the foreign keys would reject the whole restore.
+            val gameIds = dao.all().map { it.id }.toSet()
+            val collectionIds = collectionDao.allCollections().map { it.id }.toSet()
+            entries
+                .filter { it.gameId in gameIds && it.collectionId in collectionIds }
+                .chunked(500)
+                .forEach { collectionDao.insertEntries(it) }
         }
         // Artwork of the old library that the backup doesn't use any more.
         folder.listFiles()?.filter { it.isFile && it.name !in restored }?.forEach { it.delete() }
-        DebugLog.add("Restored a backup: ${games.size} entries, ${restored.size} images")
+        DebugLog.add("Restored a backup: ${games.size} entries, ${collections.size} collections, ${restored.size} images")
         games.size
     }
 }

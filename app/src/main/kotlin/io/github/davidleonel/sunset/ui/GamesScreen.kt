@@ -33,6 +33,7 @@ import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.PageSize
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.List
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material3.AlertDialog
@@ -76,6 +77,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.util.lerp
+import io.github.davidleonel.sunset.data.CollectionInfo
 import io.github.davidleonel.sunset.data.Game
 import io.github.davidleonel.sunset.data.GameKind
 import io.github.davidleonel.sunset.data.Emulators
@@ -93,9 +95,16 @@ private const val ANDROID_FILTER = "__android"
 /** Filter id for the "Favorites" pill. */
 private const val FAVORITES_FILTER = "__favorites"
 
-private fun filterLabel(id: String?): String = when (id) {
-    ANDROID_FILTER -> "Apps"
-    FAVORITES_FILTER -> "Favorites"
+/** Filter ids for collection pills: this prefix plus the collection id. */
+private const val COLLECTION_FILTER_PREFIX = "__collection:"
+
+private fun collectionFilter(id: Long): String = "$COLLECTION_FILTER_PREFIX$id"
+
+private fun filterLabel(id: String?, collections: List<CollectionInfo>): String = when {
+    id == ANDROID_FILTER -> "Apps"
+    id == FAVORITES_FILTER -> "Favorites"
+    id != null && id.startsWith(COLLECTION_FILTER_PREFIX) ->
+        collections.firstOrNull { collectionFilter(it.id) == id }?.name ?: "Collection"
     else -> Platforms.byId(id)?.name ?: "All"
 }
 
@@ -131,6 +140,11 @@ fun GamesScreen(
     /** Ids of the emulators that are installed (for the per-game emulator choice). */
     installedEmulators: Set<String>,
     onToggleFavorite: (Game) -> Unit,
+    /** The user's collections; each one with games in this view gets a pill. */
+    collections: List<CollectionInfo>,
+    onSetInCollection: (Game, Long, Boolean) -> Unit,
+    /** Creates a collection and puts the game in it. */
+    onCreateCollection: (String, Game) -> Unit,
     onSetGameEmulator: (Game, String?) -> Unit,
     /** Tells the background which image (hero or cover) belongs to the game in focus. */
     onFocusedArtwork: (String?) -> Unit,
@@ -166,21 +180,29 @@ fun GamesScreen(
     val dockFocus = dockFocusRaw?.takeIf { dockVisible }?.coerceIn(0, (dock.itemCount - 1).coerceAtLeast(0))
 
     val all = games.orEmpty()
-    val platformIds = remember(all) {
+    val platformIds = remember(all, collections) {
         val ids = all.mapNotNull { it.platformId }.distinct().sortedBy { Platforms.byId(it)?.name ?: it }
         val withApps = if (all.any { it.kind != GameKind.ROM }) ids + ANDROID_FILTER else ids
+        // Collections come after Favorites, A-Z, and only while they hold something from the games view.
+        val inView = all.map { it.id }.toSet()
+        val collectionIds = collections.filter { c -> c.gameIds.any { it in inView } }.map { collectionFilter(it.id) }
         // The Favorites pill sits right after "All" and only exists while something is a favorite.
-        if (all.any { it.favorite }) listOf(FAVORITES_FILTER) + withApps else withApps
+        val favorites = if (all.any { it.favorite }) listOf(FAVORITES_FILTER) else emptyList()
+        favorites + collectionIds + withApps
     }
     val activeFilter = filter?.takeIf { it in platformIds }
     val chipOptions = remember(platformIds) { listOf<String?>(null) + platformIds }
 
     // Filtered by the selected pill, then ordered by the chosen sort order.
-    val shown = remember(all, activeFilter, sortOrder) {
-        val filtered = when (activeFilter) {
-            null -> all
-            ANDROID_FILTER -> all.filter { it.kind != GameKind.ROM }
-            FAVORITES_FILTER -> all.filter { it.favorite }
+    val shown = remember(all, activeFilter, sortOrder, collections) {
+        val filtered = when {
+            activeFilter == null -> all
+            activeFilter == ANDROID_FILTER -> all.filter { it.kind != GameKind.ROM }
+            activeFilter == FAVORITES_FILTER -> all.filter { it.favorite }
+            activeFilter.startsWith(COLLECTION_FILTER_PREFIX) -> {
+                val ids = collections.firstOrNull { collectionFilter(it.id) == activeFilter }?.gameIds.orEmpty()
+                all.filter { it.id in ids }
+            }
             else -> all.filter { it.platformId == activeFilter }
         }
         when (sortOrder) {
@@ -411,10 +433,16 @@ fun GamesScreen(
                                     onClick = { filter = id; chipPings++ },
                                     // Invisible pills must not catch touches.
                                     enabled = chipAlpha > 0.5f,
-                                    label = { Text(filterLabel(id), maxLines = 1) },
-                                    leadingIcon = if (id == FAVORITES_FILTER) {
-                                        { Icon(Icons.Default.Star, contentDescription = null, modifier = Modifier.size(FilterChipDefaults.IconSize)) }
-                                    } else null,
+                                    label = { Text(filterLabel(id, collections), maxLines = 1) },
+                                    leadingIcon = when {
+                                        id == FAVORITES_FILTER -> {
+                                            { Icon(Icons.Default.Star, contentDescription = null, modifier = Modifier.size(FilterChipDefaults.IconSize)) }
+                                        }
+                                        id?.startsWith(COLLECTION_FILTER_PREFIX) == true -> {
+                                            { Icon(Icons.AutoMirrored.Filled.List, contentDescription = null, modifier = Modifier.size(FilterChipDefaults.IconSize)) }
+                                        }
+                                        else -> null
+                                    },
                                     shape = CircleShape,
                                     colors = FilterChipDefaults.filterChipColors(
                                         containerColor = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.75f),
@@ -603,6 +631,9 @@ fun GamesScreen(
             onUninstall = if (canUninstall(game)) ({ onUninstall(game) }) else null,
             favorite = game.favorite,
             onToggleFavorite = { onToggleFavorite(game) },
+            collections = collections,
+            onSetInCollection = { id, inCollection -> onSetInCollection(game, id, inCollection) },
+            onCreateCollection = { onCreateCollection(it, game) },
             emulatorOptions = if (game.kind == GameKind.ROM) Platforms.byId(game.platformId)?.let { Emulators.candidates(it) } else null,
             emulatorId = game.emulatorId,
             installedEmulators = installedEmulators,

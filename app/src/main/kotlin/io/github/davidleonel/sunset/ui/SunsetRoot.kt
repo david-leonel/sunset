@@ -76,6 +76,7 @@ fun SunsetRoot(vm: MainViewModel = viewModel()) {
     val showHints by vm.showHints.collectAsStateWithLifecycle()
     val artBlur by vm.artBlur.collectAsStateWithLifecycle()
     val artDim by vm.artDim.collectAsStateWithLifecycle()
+    val collections by vm.collections.collectAsStateWithLifecycle()
 
     // The image behind the games: the one in focus (reported by the games view), or the first one
     // there is, so the Apps page and the previews in Settings and Setup have something to show.
@@ -222,6 +223,9 @@ fun SunsetRoot(vm: MainViewModel = viewModel()) {
                         showHints = showHints,
                         installedEmulators = installed,
                         onToggleFavorite = vm::toggleFavorite,
+                        collections = collections,
+                        onSetInCollection = vm::setInCollection,
+                        onCreateCollection = { name, game -> vm.createCollection(name, game) },
                         onSetGameEmulator = vm::setGameEmulator,
                         onFocusedArtwork = { focusedArtwork = it },
                         canUninstall = vm::canUninstall,
@@ -334,6 +338,10 @@ fun SunsetRoot(vm: MainViewModel = viewModel()) {
                         onBackup = { backupWriter.launch("Sunset-backup.zip") },
                         onRestore = { backupReader.launch(arrayOf("application/zip", "application/x-zip-compressed", "application/octet-stream")) },
                         onCopyDebugInfo = copyDebugInfo,
+                        collections = collections,
+                        onCreateCollection = { vm.createCollection(it) },
+                        onRenameCollection = vm::renameCollection,
+                        onDeleteCollection = vm::deleteCollection,
                     )
                 }
             }

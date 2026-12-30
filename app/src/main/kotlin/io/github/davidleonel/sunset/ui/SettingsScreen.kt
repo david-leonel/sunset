@@ -55,6 +55,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import io.github.davidleonel.sunset.data.BackgroundPalette
 import io.github.davidleonel.sunset.data.BackgroundStyle
+import io.github.davidleonel.sunset.data.CollectionInfo
 import io.github.davidleonel.sunset.data.Emulators
 import io.github.davidleonel.sunset.data.AppInfo
 import io.github.davidleonel.sunset.data.Game
@@ -118,6 +119,10 @@ fun SettingsScreen(
     onBackup: () -> Unit,
     onRestore: () -> Unit,
     onCopyDebugInfo: () -> Unit,
+    collections: List<CollectionInfo>,
+    onCreateCollection: (String) -> Unit,
+    onRenameCollection: (CollectionInfo, String) -> Unit,
+    onDeleteCollection: (CollectionInfo) -> Unit,
 ) {
     var showSortDialog by remember { mutableStateOf(false) }
     var showEmulatorStatus by remember { mutableStateOf(false) }
@@ -125,6 +130,7 @@ fun SettingsScreen(
     var dialogPlatform by remember { mutableStateOf<Platform?>(null) }
     var rootToRemove by remember { mutableStateOf<RomRoot?>(null) }
     var showHidden by remember { mutableStateOf(false) }
+    var showCollections by remember { mutableStateOf(false) }
     var showKeyDialog by remember { mutableStateOf(false) }
     var showStyleDialog by remember { mutableStateOf(false) }
     var showMenuStyleDialog by remember { mutableStateOf(false) }
@@ -186,6 +192,23 @@ fun SettingsScreen(
                         if (scanning) CircularProgressIndicator(Modifier.size(24.dp), strokeWidth = 2.dp)
                     },
                     modifier = Modifier.clickable(enabled = !scanning, onClick = onRescan),
+                )
+            }
+
+            item { SectionHeader("Collections") }
+            item {
+                ListItem(
+                    headlineContent = { Text("Manage collections") },
+                    supportingContent = {
+                        Text(
+                            when (collections.size) {
+                                0 -> "None yet. Group games, for example a series like Metroid"
+                                1 -> "1 collection. Tap to create, rename or delete"
+                                else -> "${collections.size} collections. Tap to create, rename or delete"
+                            },
+                        )
+                    },
+                    modifier = Modifier.clickable { showCollections = true },
                 )
             }
 
@@ -490,6 +513,16 @@ fun SettingsScreen(
                 TextButton(onClick = { onSetApiKey(keyText); showKeyDialog = false }) { Text("Save") }
             },
             dismissButton = { TextButton(onClick = { showKeyDialog = false }) { Text("Cancel") } },
+        )
+    }
+
+    if (showCollections) {
+        ManageCollectionsDialog(
+            collections = collections,
+            onCreate = onCreateCollection,
+            onRename = onRenameCollection,
+            onDelete = onDeleteCollection,
+            onDismiss = { showCollections = false },
         )
     }
 

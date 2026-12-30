@@ -3,6 +3,7 @@ plugins {
     alias(libs.plugins.kotlin.compose)
     alias(libs.plugins.kotlin.serialization)
     alias(libs.plugins.ksp)
+    alias(libs.plugins.room)
 }
 
 android {
@@ -39,6 +40,11 @@ android {
 
 kotlin {
     jvmToolchain(17)
+}
+
+// Each database version's schema is saved here and committed, so migrations can be generated and checked.
+room {
+    schemaDirectory("$projectDir/schemas")
 }
 
 dependencies {

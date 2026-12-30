@@ -68,6 +68,18 @@ If A and B are the wrong way round: `Settings > Swap A and B buttons`.
 Covers are stored in the app's private storage, so they work offline. With the "Game artwork" background, wide hero
 images are fetched as well.
 
+## Collections
+
+Group any games you like, for example every Metroid game across NES, SNES and GBA.
+
+- **Add a game:** edit it (X / Y or long-press), choose **Add to a collection**, then tick a collection or choose
+  **New collection**. A game can be in several collections.
+- **Browse:** each collection with games gets its own pill after Favorites. L1 / R1 move through it like a platform.
+- **Manage:** `Settings > Collections` creates, renames and deletes collections. Deleting a collection never deletes
+  its games.
+
+Collections are included in backups.
+
 ## Apps and shortcuts
 
 Every app with a launcher icon is listed on the Apps page. Long-press (or X / Y) to add an app to the games view, hide
