@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Black: the window the launcher starts in (and the splash screen), so a cold start matches the fade in. -->
+    <color name="window_bg">#000000</color>
+</resources>

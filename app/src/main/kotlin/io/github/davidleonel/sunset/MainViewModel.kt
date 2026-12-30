@@ -1,0 +1,701 @@
+package io.github.davidleonel.sunset
+
+import android.app.Application
+import android.content.ActivityNotFoundException
+import android.content.Intent
+import android.content.pm.ApplicationInfo
+import android.content.pm.LauncherApps
+import java.io.IOException
+import android.net.Uri
+import android.os.Build
+import android.os.Process
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import io.github.davidleonel.sunset.data.AppInfo
+import io.github.davidleonel.sunset.data.AppSync
+import io.github.davidleonel.sunset.data.Backup
+import io.github.davidleonel.sunset.data.DebugLog
+import io.github.davidleonel.sunset.data.SortOrder
+import io.github.davidleonel.sunset.data.ArtworkRepository
+import io.github.davidleonel.sunset.data.BackgroundPalette
+import io.github.davidleonel.sunset.data.BackgroundStyle
+import io.github.davidleonel.sunset.data.EmulatorLauncher
+import io.github.davidleonel.sunset.data.Emulators
+import io.github.davidleonel.sunset.data.Game
+import io.github.davidleonel.sunset.data.GameKind
+import io.github.davidleonel.sunset.data.HomeApp
+import io.github.davidleonel.sunset.data.LibraryRepository
+import io.github.davidleonel.sunset.data.MAX_DOCK_APPS
+import io.github.davidleonel.sunset.data.MenuStyle
+import io.github.davidleonel.sunset.data.Platforms
+import io.github.davidleonel.sunset.data.RomRoot
+import io.github.davidleonel.sunset.data.SgdbException
+import io.github.davidleonel.sunset.data.SgdbGame
+import io.github.davidleonel.sunset.data.SgdbGrid
+import io.github.davidleonel.sunset.data.SteamGridDbClient
+import io.github.davidleonel.sunset.data.StorageAccess
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.receiveAsFlow
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
+
+class MainViewModel(application: Application) : AndroidViewModel(application) {
+    private val app = application as SunsetApplication
+    private val prefs = app.prefs
+    private val dao = app.database.gameDao()
+    private val library = LibraryRepository(dao)
+    private val appSync = AppSync(app, dao)
+    private val artwork = ArtworkRepository(app, dao, prefs)
+    private val backup = Backup(app, app.database, prefs)
+
+    /** null while the database is still loading. */
+    val games: StateFlow<List<Game>?> =
+        dao.observeAll().stateIn(viewModelScope, SharingStarted.Eagerly, null)
+
+    private val _romRoots = MutableStateFlow(prefs.romRoots)
+    val romRoots: StateFlow<List<RomRoot>> = _romRoots.asStateFlow()
+
+    private val _hasAccess = MutableStateFlow(false)
+    val hasAccess: StateFlow<Boolean> = _hasAccess.asStateFlow()
+
+    /** Android only hands out app shortcuts (Peanuts Native etc.) to the default home app. */
+    private val _isDefaultHome = MutableStateFlow(false)
+    val isDefaultHome: StateFlow<Boolean> = _isDefaultHome.asStateFlow()
+
+    private val _hasApiKey = MutableStateFlow(artwork.hasKey)
+    val hasApiKey: StateFlow<Boolean> = _hasApiKey.asStateFlow()
+
+    /** Text like "Fetching artwork 3/20" while the automatic lookup runs, otherwise null. */
+    private val _artworkStatus = MutableStateFlow<String?>(null)
+    val artworkStatus: StateFlow<String?> = _artworkStatus.asStateFlow()
+
+    private val _scanning = MutableStateFlow(false)
+    val scanning: StateFlow<Boolean> = _scanning.asStateFlow()
+
+    /** Ids of emulators that are installed on this device. */
+    private val _installed = MutableStateFlow<Set<String>>(emptySet())
+    val installed: StateFlow<Set<String>> = _installed.asStateFlow()
+
+    /** Explicit emulator choices: platform id -> emulator id. Missing = automatic. */
+    private val _choices = MutableStateFlow(
+        Platforms.all.mapNotNull { p -> prefs.emulatorFor(p.id)?.let { p.id to it } }.toMap(),
+    )
+    val choices: StateFlow<Map<String, String>> = _choices.asStateFlow()
+
+    private val _swapAB = MutableStateFlow(prefs.swapAB)
+    val swapAB: StateFlow<Boolean> = _swapAB.asStateFlow()
+
+    private val _showTitles = MutableStateFlow(prefs.showTitles)
+    val showTitles: StateFlow<Boolean> = _showTitles.asStateFlow()
+
+    private val _menuStyle = MutableStateFlow(prefs.menuStyle)
+    val menuStyle: StateFlow<MenuStyle> = _menuStyle.asStateFlow()
+
+    private val _autoHidePlatforms = MutableStateFlow(prefs.autoHidePlatforms)
+    val autoHidePlatforms: StateFlow<Boolean> = _autoHidePlatforms.asStateFlow()
+
+    private val _setupDone = MutableStateFlow(prefs.setupDone)
+    val setupDone: StateFlow<Boolean> = _setupDone.asStateFlow()
+
+    private val _squareArt = MutableStateFlow(prefs.squareArt)
+    val squareArt: StateFlow<Boolean> = _squareArt.asStateFlow()
+
+    private val _showDock = MutableStateFlow(prefs.showDock)
+    val showDock: StateFlow<Boolean> = _showDock.asStateFlow()
+
+    private val _dockIds = MutableStateFlow(prefs.dockIds)
+    val dockIds: StateFlow<List<Long>> = _dockIds.asStateFlow()
+
+    private val _backgroundStyle = MutableStateFlow(prefs.backgroundStyle)
+    val backgroundStyle: StateFlow<BackgroundStyle> = _backgroundStyle.asStateFlow()
+
+    private val _backgroundPalette = MutableStateFlow(prefs.backgroundPalette)
+    val backgroundPalette: StateFlow<BackgroundPalette> = _backgroundPalette.asStateFlow()
+
+    private val _animateBackground = MutableStateFlow(prefs.animateBackground)
+    val animateBackground: StateFlow<Boolean> = _animateBackground.asStateFlow()
+
+    private val _sortOrder = MutableStateFlow(prefs.sortOrder)
+    val sortOrder: StateFlow<SortOrder> = _sortOrder.asStateFlow()
+
+    private val _showHints = MutableStateFlow(prefs.showHints)
+    val showHints: StateFlow<Boolean> = _showHints.asStateFlow()
+
+    private val _artBlur = MutableStateFlow(prefs.artBlur)
+    val artBlur: StateFlow<Float> = _artBlur.asStateFlow()
+
+    private val _artDim = MutableStateFlow(prefs.artDim)
+    val artDim: StateFlow<Float> = _artDim.asStateFlow()
+
+    private val _messages = Channel<String>(Channel.BUFFERED)
+    val messages = _messages.receiveAsFlow()
+
+    private var lastScan = 0L
+    private var rescanQueued = false
+    private var scraping = false
+    private var scrapeQueued = false
+    private var queuedReplace = false
+
+    init {
+        refreshSystemState()
+        rescan()
+        syncApps()
+        scrapeMissing()
+    }
+
+    private fun say(text: String) {
+        _messages.trySend(text)
+    }
+
+    private fun refreshSystemState() {
+        _hasAccess.value = StorageAccess.has(app)
+        _isDefaultHome.value = HomeApp.isDefault(app)
+        val pm = app.packageManager
+        _installed.value = Emulators.all
+            .filter { EmulatorLauncher.isInstalled(pm, it.packageName) }
+            .map { it.id }
+            .toSet()
+    }
+
+    /** Called whenever the app comes back to the foreground. */
+    fun onResume() {
+        refreshSystemState()
+        syncApps()
+        scrapeMissing()
+        if (System.currentTimeMillis() - lastScan > 30_000) rescan()
+    }
+
+    fun rescan(userInitiated: Boolean = false) {
+        if (!_hasAccess.value) return
+        if (_scanning.value) {
+            rescanQueued = true
+            return
+        }
+        val roots = _romRoots.value.map { it.path }
+        viewModelScope.launch {
+            _scanning.value = true
+            try {
+                val result = library.syncRoms(roots)
+                lastScan = System.currentTimeMillis()
+                if (result.added > 0 || result.removed > 0) {
+                    say("Library updated: ${result.added} added, ${result.removed} removed")
+                    if (result.added > 0) scrapeMissing()
+                } else if (userInitiated && result.unreadable.isEmpty()) {
+                    say("Library is up to date")
+                }
+                if (userInitiated && result.unreadable.isNotEmpty()) {
+                    say("Couldn't read: ${result.unreadable.joinToString()}")
+                }
+            } finally {
+                _scanning.value = false
+                if (rescanQueued) {
+                    rescanQueued = false
+                    rescan()
+                }
+            }
+        }
+    }
+
+    private fun saveRoots(roots: List<RomRoot>) {
+        prefs.romRoots = roots
+        _romRoots.value = roots
+    }
+
+    /** Adds the picked folder to the list of ROM folders. */
+    fun onFolderPicked(uri: Uri) {
+        val path = StorageAccess.treeUriToPath(uri)
+        if (path == null) {
+            say("That folder can't be used")
+            return
+        }
+        // Keep access to the folder so content:// URIs can be handed to emulators that need them.
+        val grantedUri = try {
+            app.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            uri.toString()
+        } catch (e: SecurityException) {
+            null
+        }
+        saveRoots(_romRoots.value.filter { it.path != path } + RomRoot(path, grantedUri))
+        if (_hasAccess.value) rescan(userInitiated = true) else say("Grant \"All files access\" so the folder can be read")
+    }
+
+    /** Removes a ROM folder and, on the next scan, the games that came from it. */
+    fun removeRoot(root: RomRoot) {
+        saveRoots(_romRoots.value.filter { it.path != root.path })
+        root.uri?.let {
+            try {
+                app.contentResolver.releasePersistableUriPermission(Uri.parse(it), Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            } catch (e: Exception) {
+                // Nothing to release.
+            }
+        }
+        rescan()
+    }
+
+    fun launchGame(game: Game) {
+        if (game.kind != GameKind.ROM) {
+            launchAndroid(game)
+            return
+        }
+        val platform = Platforms.byId(game.platformId)
+        if (game.path == null || platform == null) {
+            say("Can't launch ${game.title}")
+            return
+        }
+        // An emulator picked for this one game wins, as long as it is installed and suits the platform.
+        val gameEmulator = game.emulatorId
+            ?.let { Emulators.byId(it) }
+            ?.takeIf { it.id in _installed.value && it in Emulators.candidates(platform) }
+        val emulator = gameEmulator ?: Emulators.resolve(platform, _choices.value, _installed.value)
+        if (emulator == null) {
+            say("No emulator installed for ${platform.name}")
+            return
+        }
+        // The ROM folder this game lives in (the most specific one if folders are nested).
+        val root = _romRoots.value
+            .filter { game.path.startsWith(it.path + "/") }
+            .maxByOrNull { it.path.length }
+        val treeUri = root?.uri?.let { Uri.parse(it) }
+        if (emulator.data?.contains("{safuri}") == true && treeUri == null) {
+            say("Add the ROM folder containing this game again in Settings so ${emulator.name} can open it")
+            return
+        }
+        try {
+            app.startActivity(EmulatorLauncher.buildIntent(game, platform, emulator, treeUri))
+            viewModelScope.launch { dao.markPlayed(game.id, System.currentTimeMillis()) }
+        } catch (e: ActivityNotFoundException) {
+            DebugLog.add("Launch failed: ${emulator.name} not found for ${game.title}")
+            say("${emulator.name} isn't installed or can't open this game")
+        } catch (e: Exception) {
+            DebugLog.add("Launch failed: ${emulator.name}: ${e.message}")
+            say("Couldn't start ${emulator.name}: ${e.message}")
+        }
+    }
+
+    private fun syncApps() {
+        viewModelScope.launch {
+            try {
+                appSync.sync()
+            } catch (e: Exception) {
+                // The app list is refreshed again the next time the app comes back to the foreground.
+            }
+        }
+    }
+
+    /** Opens an Android app or one of its shortcuts. */
+    private fun launchAndroid(game: Game) {
+        val packageName = game.packageName ?: return
+        try {
+            if (game.kind == GameKind.SHORTCUT) {
+                val shortcutId = game.shortcutId ?: return
+                app.getSystemService(LauncherApps::class.java)
+                    .startShortcut(packageName, shortcutId, null, null, Process.myUserHandle())
+            } else {
+                val intent = app.packageManager.getLaunchIntentForPackage(packageName)
+                if (intent == null) {
+                    say("${game.title} can't be opened")
+                    return
+                }
+                app.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            }
+            viewModelScope.launch { dao.markPlayed(game.id, System.currentTimeMillis()) }
+        } catch (e: Exception) {
+            say(
+                if (game.kind == GameKind.SHORTCUT) {
+                    "Couldn't open the shortcut. Shortcuts only work while Sunset is the default home app"
+                } else {
+                    "Couldn't open ${game.title}"
+                },
+            )
+        }
+    }
+
+    /** Shows an app or shortcut in the games carousel (and takes it off the Apps page). */
+    fun moveToGames(game: Game) {
+        viewModelScope.launch {
+            dao.update(game.copy(inGames = true, hidden = false))
+            scrapeMissing()
+        }
+    }
+
+    /** Puts an app or shortcut back on the Apps page. */
+    fun moveToApps(game: Game) {
+        viewModelScope.launch { dao.update(game.copy(inGames = false, hidden = false)) }
+    }
+
+    fun hideApp(game: Game) {
+        viewModelScope.launch { dao.update(game.copy(inGames = false, hidden = true)) }
+    }
+
+    fun unhideApp(game: Game) {
+        viewModelScope.launch { dao.update(game.copy(hidden = false)) }
+    }
+
+    fun removeShortcut(game: Game) {
+        viewModelScope.launch {
+            dao.delete(game)
+            val packageName = game.packageName ?: return@launch
+            val shortcutId = game.shortcutId ?: return@launch
+            try {
+                // Let Android know the shortcut is no longer pinned.
+                val launcherApps = app.getSystemService(LauncherApps::class.java)
+                val user = Process.myUserHandle()
+                val query = LauncherApps.ShortcutQuery()
+                    .setPackage(packageName)
+                    .setQueryFlags(LauncherApps.ShortcutQuery.FLAG_MATCH_PINNED)
+                val remaining = launcherApps.getShortcuts(query, user).orEmpty().map { it.id }.filter { it != shortcutId }
+                launcherApps.pinShortcuts(packageName, remaining, user)
+            } catch (e: Exception) {
+                // Not the default home app, or the app is gone: nothing to unpin.
+            }
+        }
+    }
+
+    fun rename(game: Game, title: String) {
+        val trimmed = title.trim()
+        if (trimmed.isEmpty() || trimmed == game.title) return
+        viewModelScope.launch {
+            dao.setTitle(game.id, trimmed)
+            // A new title means a new lookup, unless the artwork was picked by the user.
+            if (game.inGames && artwork.hasKey) {
+                var lookAgain = false
+                if (artwork.isAuto(game.artworkUri)) {
+                    artwork.clear(game.id)
+                    artwork.forgetTried(game.id)
+                    lookAgain = true
+                }
+                if (game.heroUri != null) {
+                    artwork.clearHero(game.id)
+                    lookAgain = true
+                }
+                if (lookAgain) scrapeMissing()
+            }
+        }
+    }
+
+    fun toggleFavorite(game: Game) {
+        viewModelScope.launch { dao.setFavorite(game.id, !game.favorite) }
+    }
+
+    /** Picks the emulator for one game, or null to go back to the platform's emulator. */
+    fun setGameEmulator(game: Game, emulatorId: String?) {
+        viewModelScope.launch { dao.setEmulator(game.id, emulatorId) }
+    }
+
+    // ---------------------------------------------------------------- artwork
+
+    suspend fun searchArtwork(term: String): List<SgdbGame> = artwork.search(term)
+
+    suspend fun artworkGrids(gameId: Int): List<SgdbGrid> = artwork.grids(gameId)
+
+    fun applyArtwork(game: Game, grid: SgdbGrid) {
+        viewModelScope.launch {
+            try {
+                artwork.apply(game, grid)
+                say("Artwork updated")
+            } catch (e: SgdbException) {
+                say(e.message ?: "Couldn't download the artwork")
+            } catch (e: IOException) {
+                say("Couldn't save the artwork")
+            }
+        }
+    }
+
+    fun applyLocalArtwork(game: Game, uri: Uri) {
+        viewModelScope.launch {
+            try {
+                artwork.applyLocal(game, uri)
+                say("Artwork updated")
+            } catch (e: IOException) {
+                say("Couldn't read that image")
+            }
+        }
+    }
+
+    fun clearArtwork(game: Game) {
+        viewModelScope.launch { artwork.clear(game.id) }
+    }
+
+    /** Saves the API key after checking that SteamGridDB accepts it, then fetches missing artwork. */
+    fun setApiKey(key: String) {
+        val trimmed = key.trim()
+        viewModelScope.launch {
+            if (trimmed.isEmpty()) {
+                prefs.steamGridDbKey = null
+                _hasApiKey.value = false
+                say("API key removed")
+                return@launch
+            }
+            try {
+                SteamGridDbClient(trimmed).searchGames("mario")
+                say("API key saved")
+            } catch (e: SgdbException) {
+                if (e.authFailed) {
+                    say("SteamGridDB rejected that key. Check that you copied all of it")
+                    return@launch
+                }
+                say("Key saved, but it couldn't be checked: ${e.message}")
+            }
+            prefs.steamGridDbKey = trimmed
+            _hasApiKey.value = true
+            scrapeMissing(retryAll = true)
+        }
+    }
+
+    /**
+     * Looks up artwork for games in the games view that have none. Runs in the background; games
+     * without a match aren't retried unless [retryAll] is set or they are renamed.
+     */
+    fun scrapeMissing(retryAll: Boolean = false, userInitiated: Boolean = false, replaceAuto: Boolean = false) {
+        if (!artwork.hasKey) return
+        if (scraping) {
+            scrapeQueued = true
+            queuedReplace = queuedReplace || replaceAuto
+            return
+        }
+        scraping = true
+        viewModelScope.launch {
+            try {
+                if (retryAll) artwork.forgetAllTried()
+                val summary = artwork.scrapeMissing(replaceAuto) { done, total ->
+                    _artworkStatus.value = "Fetching artwork $done/$total"
+                }
+                if (summary.error != null && (userInitiated || summary.authFailed)) say(summary.error)
+                if (userInitiated && summary.error == null) {
+                    say(if (summary.total == 0) "No games are missing artwork" else "Artwork found for ${summary.found} of ${summary.total} games")
+                }
+                DebugLog.add("Artwork lookup: ${summary.found} of ${summary.total} found" + (summary.error?.let { ", error: $it" } ?: ""))
+                // The blurred background wants a wide hero image per game.
+                if (summary.error == null && _backgroundStyle.value == BackgroundStyle.ARTWORK) {
+                    val heroes = artwork.scrapeHeroes { done, total ->
+                        _artworkStatus.value = "Fetching backgrounds $done/$total"
+                    }
+                    if (heroes.error != null && (userInitiated || heroes.authFailed)) say(heroes.error)
+                    DebugLog.add("Background lookup: ${heroes.found} of ${heroes.total} found" + (heroes.error?.let { ", error: $it" } ?: ""))
+                }
+            } finally {
+                scraping = false
+                _artworkStatus.value = null
+                if (scrapeQueued) {
+                    scrapeQueued = false
+                    val replace = queuedReplace
+                    queuedReplace = false
+                    scrapeMissing(replaceAuto = replace)
+                }
+            }
+        }
+    }
+
+    fun setEmulator(platformId: String, emulatorId: String?) {
+        prefs.setEmulator(platformId, emulatorId)
+        _choices.value = if (emulatorId == null) _choices.value - platformId else _choices.value + (platformId to emulatorId)
+    }
+
+    fun setSwapAB(value: Boolean) {
+        prefs.swapAB = value
+        _swapAB.value = value
+    }
+
+    fun setMenuStyle(value: MenuStyle) {
+        prefs.menuStyle = value
+        _menuStyle.value = value
+    }
+
+    fun setAutoHidePlatforms(value: Boolean) {
+        prefs.autoHidePlatforms = value
+        _autoHidePlatforms.value = value
+    }
+
+    fun finishSetup() {
+        prefs.setupDone = true
+        _setupDone.value = true
+    }
+
+    /** Switches between portrait and square covers and fetches them again (picked covers are kept). */
+    fun setSquareArt(value: Boolean) {
+        if (prefs.squareArt == value) return
+        prefs.squareArt = value
+        _squareArt.value = value
+        if (artwork.hasKey) scrapeMissing(retryAll = true, userInitiated = true, replaceAuto = true)
+    }
+
+    /** Only apps you installed: not Sunset itself, not system apps, not shortcuts. */
+    fun canUninstall(game: Game): Boolean {
+        val packageName = game.packageName ?: return false
+        if (game.kind != GameKind.APP || packageName == app.packageName) return false
+        return try {
+            (app.packageManager.getApplicationInfo(packageName, 0).flags and ApplicationInfo.FLAG_SYSTEM) == 0
+        } catch (e: Exception) {
+            false
+        }
+    }
+
+    /** Opens Android's own uninstall confirmation. The app list updates when you come back. */
+    fun uninstall(game: Game) {
+        val packageName = game.packageName ?: return
+        val intent = Intent(Intent.ACTION_DELETE, Uri.parse("package:$packageName"))
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        try {
+            app.startActivity(intent)
+        } catch (e: Exception) {
+            say("Couldn't open the uninstall screen")
+        }
+    }
+
+    fun setShowDock(value: Boolean) {
+        prefs.showDock = value
+        _showDock.value = value
+    }
+
+    private fun saveDock(ids: List<Long>) {
+        prefs.dockIds = ids
+        _dockIds.value = ids
+    }
+
+    fun addToDock(game: Game) {
+        val ids = _dockIds.value
+        if (game.id in ids) return
+        if (ids.size >= MAX_DOCK_APPS) {
+            say("The dock is full ($MAX_DOCK_APPS apps). Remove one first")
+            return
+        }
+        saveDock(ids + game.id)
+    }
+
+    fun removeFromDock(game: Game) = saveDock(_dockIds.value - game.id)
+
+    /** Moves an app one place left (-1) or right (+1) in the dock. */
+    fun moveInDock(game: Game, delta: Int) {
+        val ids = _dockIds.value.toMutableList()
+        val from = ids.indexOf(game.id)
+        val to = from + delta
+        if (from < 0 || to !in ids.indices) return
+        ids.add(to, ids.removeAt(from))
+        saveDock(ids)
+    }
+
+    fun setBackgroundStyle(value: BackgroundStyle) {
+        prefs.backgroundStyle = value
+        _backgroundStyle.value = value
+        // Hero images are only downloaded while they are used.
+        if (value == BackgroundStyle.ARTWORK) scrapeMissing()
+    }
+
+    fun setSortOrder(value: SortOrder) {
+        prefs.sortOrder = value
+        _sortOrder.value = value
+    }
+
+    fun setShowHints(value: Boolean) {
+        prefs.showHints = value
+        _showHints.value = value
+    }
+
+    fun setArtBlur(value: Float) {
+        prefs.artBlur = value
+        _artBlur.value = value
+    }
+
+    fun setArtDim(value: Float) {
+        prefs.artDim = value
+        _artDim.value = value
+    }
+
+    fun setBackgroundPalette(value: BackgroundPalette) {
+        prefs.backgroundPalette = value
+        _backgroundPalette.value = value
+    }
+
+    fun setAnimateBackground(value: Boolean) {
+        prefs.animateBackground = value
+        _animateBackground.value = value
+    }
+
+    fun setShowTitles(value: Boolean) {
+        prefs.showTitles = value
+        _showTitles.value = value
+    }
+
+    // ---------------------------------------------------------------- backup, debug info
+
+    fun exportBackup(target: Uri) {
+        viewModelScope.launch {
+            try {
+                val count = backup.write(target)
+                say("Backup saved ($count library entries)")
+            } catch (e: Exception) {
+                DebugLog.add("Backup failed: ${e.message}")
+                say("Couldn't save the backup: ${e.message}")
+            }
+        }
+    }
+
+    fun restoreBackup(source: Uri) {
+        viewModelScope.launch {
+            try {
+                val count = backup.restore(source)
+                reloadFromPrefs()
+                refreshSystemState()
+                say("Backup restored ($count library entries)")
+                syncApps()
+                rescan()
+                scrapeMissing()
+            } catch (e: Exception) {
+                DebugLog.add("Restore failed: ${e.message}")
+                say("Couldn't restore the backup: ${e.message}")
+            }
+        }
+    }
+
+    /** Re-reads every setting after a restore replaced them. */
+    private fun reloadFromPrefs() {
+        _romRoots.value = prefs.romRoots
+        _hasApiKey.value = artwork.hasKey
+        _choices.value = Platforms.all.mapNotNull { p -> prefs.emulatorFor(p.id)?.let { p.id to it } }.toMap()
+        _swapAB.value = prefs.swapAB
+        _showTitles.value = prefs.showTitles
+        _menuStyle.value = prefs.menuStyle
+        _autoHidePlatforms.value = prefs.autoHidePlatforms
+        _setupDone.value = prefs.setupDone
+        _squareArt.value = prefs.squareArt
+        _showDock.value = prefs.showDock
+        _dockIds.value = prefs.dockIds
+        _backgroundStyle.value = prefs.backgroundStyle
+        _backgroundPalette.value = prefs.backgroundPalette
+        _animateBackground.value = prefs.animateBackground
+        _sortOrder.value = prefs.sortOrder
+        _showHints.value = prefs.showHints
+        _artBlur.value = prefs.artBlur
+        _artDim.value = prefs.artDim
+    }
+
+    /** Plain text for bug reports: versions, emulators, settings and the recent log. No API key. */
+    fun debugInfo(): String {
+        val list = games.value.orEmpty()
+        val library = list.filter { it.inGames }
+        val pm = app.packageManager
+        return buildString {
+            appendLine("Sunset ${AppInfo.VERSION}")
+            appendLine("Device: ${Build.MANUFACTURER} ${Build.MODEL}, Android ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})")
+            appendLine("Default home app: ${_isDefaultHome.value}, all files access: ${_hasAccess.value}, API key set: ${artwork.hasKey}")
+            appendLine("ROM folders: " + _romRoots.value.joinToString { it.path + if (it.uri == null) " (no folder permission)" else "" }.ifEmpty { "none" })
+            appendLine("Games view: ${library.size} entries (${library.count { it.kind == GameKind.ROM }} ROMs), " +
+                "${library.count { it.artworkUri != null }} with covers, ${library.count { it.heroUri != null }} with background images")
+            appendLine("Settings: menu=${_menuStyle.value}, sort=${_sortOrder.value}, background=${_backgroundStyle.value}/${_backgroundPalette.value}, " +
+                "square=${_squareArt.value}, titles=${_showTitles.value}, dock=${_showDock.value}, hints=${_showHints.value}, swapAB=${_swapAB.value}")
+            appendLine()
+            appendLine("Emulators:")
+            for (emulator in Emulators.all) {
+                val installed = EmulatorLauncher.isInstalled(pm, emulator.packageName)
+                appendLine("  ${emulator.name} (${emulator.packageName}): ${if (installed) "installed" else "not installed"}")
+            }
+            appendLine()
+            appendLine("Recent log:")
+            append(DebugLog.text())
+        }
+    }
+}

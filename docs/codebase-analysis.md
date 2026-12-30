@@ -1,0 +1,400 @@
+# Sunset 0.1.0: how it works, known problems, and plan
+
+This describes the code as it is in version 0.1.0. Nothing has been tested on a device yet. Emulator launch details
+were compared against ES-DE's official Android configuration (`es_systems.xml` and `es_find_rules.xml` on the ES-DE
+GitLab master branch).
+
+---
+
+## 1. Summary
+
+- Sunset is a native Android **home-screen launcher for handhelds**. It scans ROM folders, shows games in a carousel
+  or a Switch-style tile row, and starts them in external emulators. It also manages Android apps, pinned shortcuts,
+  artwork from SteamGridDB, animated backgrounds, and backup and restore.
+- Stack: **Kotlin + Jetpack Compose + Material 3 + Room**. About 290 KB of Kotlin in 42 files; roughly two thirds of
+  it is UI.
+- **The language and UI toolkit are the right choice** for an Android launcher (section 6). The weak points are the
+  architecture (one ViewModel, settings spread over many files) and, most of all, the **emulator launch data**, which
+  differs from ES-DE's tested commands for most standalone emulators (section 5.3).
+
+---
+
+## 2. Tech stack
+
+| Area | What Sunset uses | Version |
+|---|---|---|
+| Language | Kotlin (JVM target 17), built-in Kotlin support of AGP 9 | 2.5.0 |
+| Build | Gradle, Android Gradle Plugin, KSP | Gradle 9.9.4, AGP 9.5.3, KSP 2.3.16 |
+| UI | Jetpack Compose, Material 3, Material Icons core | Compose BOM 2026.12.00 |
+| State | AndroidViewModel + Kotlin `StateFlow` | lifecycle 2.11.1 |
+| Database | Room (SQLite), one table | 2.8.5, schema version 1 |
+| Settings | `SharedPreferences` (lists stored as JSON strings) | - |
+| Networking | `HttpURLConnection` + `org.json` (hand-written client) | - |
+| Images | Hand-written `LruCache` caches + `BitmapFactory`; Coil only in the artwork picker | Coil 3.7.0 |
+| Android SDK | minSdk 26 (Android 8), targetSdk 37, compileSdk 37.2 | - |
+
+All versions are in `gradle/libs.versions.toml`.
+
+---
+
+## 3. File map
+
+```
+app/src/main/kotlin/io/github/davidleonel/sunset/
+  SunsetApplication.kt     App object: lazy Room database + Prefs; disables StrictMode VM checks
+  MainActivity.kt          The only real Activity (LAUNCHER + HOME). Maps gamepad A/B to confirm/back
+  PinShortcutActivity.kt   Accepts "pin shortcut" requests from other apps while Sunset is the home app
+  MainViewModel.kt         All app state and actions (~700 lines): scan, launch, artwork, settings, backup
+
+  data/
+    Game.kt, GameDao.kt, AppDatabase.kt   Room entity, queries, database
+    Prefs.kt               Every setting (SharedPreferences), backup export/import of settings
+    Platforms.kt           25 systems: folder names, extensions, emulator preference order, RetroArch core
+    Emulators.kt           20 emulator definitions: package, activity, action, data/extras templates
+    EmulatorLauncher.kt    Fills the templates and builds the launch Intent
+    RomScanner.kt          Walks platform folders, cleans file names into titles
+    LibraryRepository.kt   Diffs scan results against the database
+    AppSync.kt             Keeps installed apps / shortcuts in step with the database
+    SteamGridDb.kt         Minimal SteamGridDB API v2 client
+    ArtworkRepository.kt   Automatic and manual cover / hero image download and storage
+    Backup.kt              ZIP backup (backup.json + artwork files) and restore
+    StorageAccess.kt       "All files access" check, folder-picker URI to real path
+    HomeApp.kt             "Is Sunset the default home app?"
+    DebugLog.kt            In-memory log (120 lines) for "Copy debug info"
+    MenuStyle.kt, SortOrder.kt, BackgroundOptions.kt, ShortcutIcons.kt, AppInfo.kt   Small enums / helpers
+
+  ui/
+    SunsetRoot.kt          Screen switcher, collects all state, launch animation, cold-start curtain
+    GamesScreen.kt         Main view: platform pills, carousel, gamepad handling, hint bar, edit dialog wiring
+    TilesView.kt           Tile-row layout
+    Dock.kt                Bottom dock (up to 8 apps + Apps + Settings), its dialogs
+    AppsScreen.kt          Grid of apps and shortcuts
+    EditGameDialog.kt      Rename, favorite, per-game emulator, artwork, move/uninstall
+    ArtworkPickerDialog.kt Browse SteamGridDB covers
+    SettingsScreen.kt      All settings (one long list + dialogs)
+    SetupScreen.kt         First-run wizard with live previews
+    Background.kt          Drawn backgrounds (gradient, floating shapes, waves) and palettes
+    ArtBackdrop.kt         Blurred game-artwork background (CPU blur, cached)
+    CoverImage.kt          Cover cache (48 MB) and cover composable
+    EntryIcon.kt           App / shortcut icon cache
+    LaunchOverlay.kt       "Launching Game..." animation and the cold-start black curtain
+    Theme.kt               SunsetTheme: Material You dynamic colors (Android 12+)
+    AppsIcon.kt, ArtworkActions.kt   Icon vector, action bundle for dialogs
+```
+
+---
+
+## 4. How it works
+
+### 4.1 Startup and lifecycle
+
+1. `SunsetApplication` creates the Room database (`sunset.db`) and `Prefs` lazily. It also replaces the StrictMode VM
+   policy with an empty one, so the app can send `file://` URIs to other apps without Android throwing
+   `FileUriExposedException`.
+2. `MainActivity` is `singleTask` and registered for both `LAUNCHER` and `HOME`, so it can be the device's home
+   screen. It renders `SunsetTheme { SunsetRoot() }`.
+3. `MainViewModel` starts four jobs on creation: refresh system state (file permission, default-home status, which
+   emulators are installed), scan ROMs, sync installed apps, and fetch missing artwork.
+4. Every time the launcher comes back to the foreground (`ON_RESUME`) it repeats those, but only rescans ROMs if the
+   last scan is older than 30 seconds.
+
+### 4.2 Data model
+
+Everything shown in the launcher is one row in a single Room table, `games`:
+
+| Field | Meaning |
+|---|---|
+| `kind` | `ROM`, `APP` or `SHORTCUT` |
+| `title`, `platformId`, `path` | Display name; system id; absolute file path (unique) for ROMs |
+| `packageName`, `shortcutId` | For apps and shortcuts |
+| `artworkUri`, `heroUri` | `file://` paths to images in the app's private storage |
+| `inGames`, `hidden` | Shown in the games view (true) or on the Apps page; hidden from the Apps page |
+| `favorite`, `emulatorId`, `lastPlayed`, `addedAt` | Favorites, per-game emulator, sorting data |
+
+Settings live in `SharedPreferences` through `Prefs`: ROM folders (JSON list of path + folder-picker URI), API key,
+all toggles and enums, dock order (JSON list of ids), per-platform emulator choice (`emu_<platform>`), and the
+"artwork already tried" sets.
+
+### 4.3 ROM scanning
+
+`LibraryRepository.syncRoms()` runs `RomScanner.scan()` on each ROM folder:
+
+- It looks one level down for folders whose name matches a platform (`psx`, `ps1`, `gc`, `snes`, ... see
+  `Platforms.kt`). Unknown folders are ignored.
+- Inside each, it walks up to 3 levels deep and keeps files whose extension belongs to that platform.
+- `cleanTitle()` strips `(USA)`, `[!]` style tags, underscores and moves trailing articles
+  (`"Legend of Zelda, The"` becomes `"The Legend of Zelda"`).
+- The result is diffed against the database by path: new files are inserted, vanished files are deleted, and existing
+  rows are left alone so edits survive. A folder that can't be read (SD card removed) returns `null`, and its games are
+  kept instead of deleted.
+
+It uses `java.io.File` with "All files access" (`MANAGE_EXTERNAL_STORAGE`). This is fast and is what ES-DE and similar
+frontends also rely on.
+
+### 4.4 Apps and shortcuts
+
+- `AppSync` lists every app with a launcher icon, inserts new ones as `APP` rows on the Apps page, and deletes rows for
+  uninstalled apps and their shortcuts. User edits are never overwritten.
+- Pinned shortcuts only reach the default home app. `PinShortcutActivity` accepts the request silently, saves the icon
+  as a PNG, and inserts a `SHORTCUT` row. Shortcuts launch through `LauncherApps.startShortcut`.
+- Apps and shortcuts can be moved into the games view, hidden, uninstalled (system intent), or put in the dock.
+
+### 4.5 Launching a game
+
+1. The user presses A (or taps the centered card). `SunsetRoot.launchWithAnimation` shows the black circle-reveal
+   overlay, waits 300 ms, then calls `MainViewModel.launchGame`.
+2. Apps and shortcuts are started directly. For ROMs the emulator is chosen in this order:
+   1. the per-game emulator, if installed and valid for the platform,
+   2. the user's per-platform choice,
+   3. the first installed emulator in the platform's preference list (`Platforms.kt`).
+3. The ROM folder that contains the game is found (longest matching prefix), to get its folder-picker (SAF tree) URI.
+4. `EmulatorLauncher.buildIntent` fills the emulator's templates:
+
+   | Placeholder | Value |
+   |---|---|
+   | `{path}` | `/storage/emulated/0/Roms/psp/Game.iso` |
+   | `{uri}` | `file:///storage/emulated/0/Roms/psp/Game.iso` |
+   | `{safuri}` | `content://` document URI built from the picked folder (used by Switch emulators) |
+   | `{name}` | File name without extension |
+   | `{core}`, `{config}` | RetroArch core path and config path |
+   | `{titleid}` | First line of a `.psvita` file (Vita3K) |
+
+   It sets component, action, data and extras, adds `NEW_TASK | CLEAR_TASK`, and grants read permission when a
+   `{safuri}` is sent. Emulators with no known launch method (`opensOnly`) are simply opened.
+5. On success `lastPlayed` is updated. Failures show a snackbar and go to the debug log. The overlay clears when the
+   launcher stops (the game took over) or after 2.5 seconds.
+
+### 4.6 Artwork
+
+- Needs the user's free SteamGridDB API key. The key is checked with a test search before it is saved.
+- **Automatic:** for each game in the games view without a cover (and not tried before): search by title, take the
+  first result, fetch portrait (600x900 etc.) or square (512/1024) grids, pick the one closest to the wanted aspect
+  ratio, download it to `filesDir/artwork/auto_<id>_<timestamp>.<ext>`. 150 ms pause between games; stops at the first
+  network or key error.
+- **Manual:** the artwork picker (search, choose game, tap a cover) or an image from the device. These are saved with a
+  `custom_` prefix and are never replaced automatically.
+- Renaming a game clears its automatic cover and hero image so they are looked up again.
+- **Hero images** (wide banners) are fetched only while the "Game artwork" background is selected.
+
+### 4.7 Screens and navigation
+
+- One Activity. `SunsetRoot` holds a `Screen` enum (`Games`, `Apps`, `Settings`, `Setup`) and cross-fades between
+  them. It collects about 25 `StateFlow`s from the ViewModel and passes them down as parameters (`SettingsScreen` takes
+  about 50).
+- Back never closes the app (it is a home screen); it returns to the games view.
+- **Games view:** platform pills (All, Favorites, each detected system, Apps), sort order (recent, A-Z, added), and one
+  of two layouts:
+  - *Carousel:* `HorizontalPager`; cards scale and dim with distance from the center.
+  - *Tiles:* `LazyRow` of equal tiles with an outline on the selection, plus the dock.
+- **Edit dialog:** rename, favorite, per-game emulator, find artwork online / pick local image / remove, move back to
+  Apps, uninstall.
+- **Settings:** library folders, permission, rescan, artwork key, home app, hidden apps, background, display and
+  controls, per-platform emulators, emulator status, backup, setup again, debug info.
+- **Setup wizard:** up to 14 pages with live previews. Choices are saved immediately, so "Skip" keeps them.
+
+### 4.8 Gamepad input
+
+- The games view is one focusable `Box` that handles keys in `onPreviewKeyEvent`: D-pad, A (or B when swapped) to
+  launch, X/Y to edit, L1/R1 to change platform, L2/R2 to jump a letter (A-Z sort) or ten games, Start/Menu for
+  Settings, Select for Apps, Down/Up between tiles and dock.
+- Everywhere else, `MainActivity` turns the confirm button into `DPAD_CENTER` (so Compose clicks the focused item) and
+  the back button into a system back press.
+
+### 4.9 Backgrounds and visual effects
+
+- `AppBackground` draws on a `Canvas`: soft gradient glows, seven slowly drifting Material-style shapes, or four layered
+  sine waves (PSP-like). One 45-second animation loop, can be turned off.
+- Palettes: device colors (Material You) or six presets, each with light and dark versions.
+- "Game artwork" background: the selected game's image is shrunk and box-blurred **once on the CPU**, cached (12 MB),
+  then stretched to the screen. No per-frame GPU blur, which keeps it cheap on a handheld.
+
+### 4.10 Image caching and cold start
+
+- `CoverCache` keeps decoded covers (up to 48 MB, downsampled to about 540 px wide) for the life of the process. It
+  deliberately does not drop them under memory pressure, so returning from a game shows covers instantly.
+- If Android killed the launcher while a heavy game ran, `BootCurtain` keeps the screen black for up to 1.5 s while the
+  first 14 covers load, then fades in.
+
+### 4.11 Backup and restore
+
+- One ZIP: `backup.json` (all settings except the API key and the "tried" lists, plus every library row) and the
+  artwork files.
+- Restore replaces settings, then replaces the library inside a database transaction, and deletes artwork the backup
+  doesn't use. ZIP entry names are reduced to plain file names, so a crafted ZIP can't write elsewhere.
+- Folder permissions can't be backed up (Android ties them to the install), so ROM folders must be picked again after a
+  reinstall.
+
+---
+
+## 5. Assessment
+
+### 5.1 What is done well
+
+- Clear, well-commented code.
+- Offline-first: covers stored locally, the database is the source of truth.
+- Defensive scanning: an unmounted SD card doesn't wipe the library.
+- Handheld-aware performance: one-time CPU blur, a cover cache that survives memory pressure, the cold-start curtain,
+  an option to stop background animation.
+- Security basics are right: API key excluded from backups, ZIP path traversal blocked, `allowBackup=false`.
+- RetroArch and Vita3K launch commands match ES-DE exactly.
+
+### 5.2 Problems and risks
+
+**High**
+
+| # | Problem | Why it matters |
+|---|---|---|
+| H1 | Emulator launch data hasn't been verified and differs from ES-DE for most standalone emulators (table in 5.3). | This decides whether games start at all. Several emulators get a raw path or `file://` URI. With scoped storage, an emulator that doesn't itself have "All files access" can't open that path. A `content://` URI with a read grant works regardless, which is why ES-DE uses one. |
+| H2 | StrictMode VM policy is wiped process-wide to allow `file://` URIs. | Hides the problem behind H1 instead of fixing it, and turns off every other VM check. |
+| H3 | Emulator and platform definitions are Kotlin code. | Every launch fix needs a rebuild and reinstall. ES-DE keeps the same information in data files. |
+
+**Medium**
+
+| # | Problem | Why it matters |
+|---|---|---|
+| M1 | Adding one setting touches about six places (`Prefs`, ViewModel state, setter, `reloadFromPrefs`, `SunsetRoot`, `SettingsScreen`, usually `SetupScreen`). | Slow to extend, easy to miss a spot. |
+| M2 | One ViewModel for the whole app (~700 lines). | Hard to test and reason about as features grow. |
+| M3 | The UI observes the whole table. Every write (each downloaded cover, each launch) re-emits every row, and the UI re-filters and re-sorts during composition. | Fine at a few hundred games, sluggish at several thousand. |
+| M4 | A ROM's identity is its absolute path. | If the SD card mounts under a different path or a folder is renamed, games are deleted and re-added, losing titles, favorites, covers and play history. |
+| M5 | Multi-disc games appear several times: `Game.m3u`, `Game (Disc 1).cue`, `Game (Disc 2).cue` all match and clean to the same title. | Duplicate cards on PSX, Saturn, Dreamcast. |
+| M6 | Arcade ROMs keep their short names (`sf2.zip` becomes "sf2"). | Useless titles and artwork misses. |
+| M7 | Artwork matching takes the first SteamGridDB result for the title, with no platform hint. One source only, and it needs an API key. | Wrong covers for common titles ("Tetris", remakes, ports). |
+| M8 | "Already tried" lists are `SharedPreferences` string sets that grow forever and are rewritten on every change. | Minor slowness and clutter; belongs in the database. |
+| M9 | Scans and artwork downloads run in the ViewModel scope. | They stop whenever Android kills the launcher, which happens often while heavy games run. |
+| M10 | No tests, no CI, Room `exportSchema = false`, release build not minified. | Regressions go unnoticed; database migrations can't be verified. |
+
+**Low**
+
+| # | Problem |
+|---|---|
+| L1 | All UI text is hard-coded in Kotlin, so no translations. |
+| L2 | No `onNewIntent` handling: pressing Home while in Settings doesn't return to the games view, as launchers usually do. |
+| L3 | "Set as home app" opens the system settings page instead of the `RoleManager` dialog (Android 10+). |
+| L4 | Restore writes settings before the database; if the database step fails, you get new settings with the old library. |
+| L5 | The build prints about 40 warnings: deprecated Compose `ListItem` and `Slider` overloads, and unused `runCatching` results. |
+| L6 | No LICENSE file. Without one, a public GitHub repository is "all rights reserved" by default. |
+
+### 5.3 Emulator launch commands: Sunset vs ES-DE
+
+ES-DE's placeholders: `%ROM%` is the raw path, `%ROMSAF%` a `content://` SAF URI, `%ROMPROVIDER%` a FileProvider URI.
+
+| Emulator | Sunset sends | ES-DE sends |
+|---|---|---|
+| RetroArch | Extras `ROM` = path, `LIBRETRO` = core, `CONFIGFILE` | Same |
+| Vita3K | Array extra `AppStartParameters` = `-r <titleid>` | Same |
+| PPSSPP | `VIEW`, data = `file://` URI | `VIEW` + `DEFAULT` category, data = SAF URI |
+| DuckStation | Extra `bootPath` = raw path | `CLEAR_TASK`+`CLEAR_TOP`, `resumeState=false`, `bootPath` = SAF URI |
+| NetherSX2 | Extra `bootPath` = raw path | `MAIN`, `CLEAR_TASK`+`CLEAR_TOP`, `bootPath` = SAF URI |
+| ARMSX2 | Opens the app only ("no known way") | `VIEW`, data = SAF URI (activity `com.armsx2.MainActivity`) |
+| hakuX | Opens the app only | `.LauncherActivity`, `VIEW`, data = SAF URI |
+| Dolphin | `ui.main.MainActivity`, `VIEW`, extra `AutoStartFile` = raw path | `ui.main.TvMainActivity`, `MAIN` + `LEANBACK_LAUNCHER`, `AutoStartFile` = SAF URI |
+| melonDS | `LAUNCH_ROM`, extra `uri` = `file://` URI | `LAUNCH_ROM`, extra `uri` = SAF URI |
+| DraStic | `VIEW`, data = raw path with no scheme | `CLEAR_TASK`+`CLEAR_TOP`, data = SAF URI |
+| Eden (Switch) | `VIEW`, data = SAF URI | action `android.nfc.action.TECH_DISCOVERED`, data = FileProvider URI |
+| Xendroid | `VIEW`, extra `game_uri` = raw path | data = SAF URI |
+| Flycast | `VIEW`, data = `file://` URI | `VIEW`, data = SAF URI |
+| M64Plus FZ | `VIEW`, data = `file://` URI | `VIEW`, data = SAF URI |
+
+ES-DE also has tested entries for systems Sunset lacks: 3DS (Azahar), Wii U (Cemu), PS3 (aPS3e), Xbox (X1 BOX),
+Xbox 360 (aX360e), Windows/Steam (Winlator, GameNative, GameHub Lite), MAME4droid, Redream, and many more.
+
+Sources: <https://gitlab.com/es-de/emulationstation-de/-/blob/master/resources/systems/android/es_systems.xml>,
+<https://gitlab.com/es-de/emulationstation-de/-/blob/master/resources/systems/android/es_find_rules.xml>,
+<https://gitlab.com/es-de/emulationstation-de/-/blob/master/INSTALL.md> (meaning of each variable).
+
+---
+
+## 6. Is Kotlin + Jetpack Compose the right stack?
+
+| Option | Fit for a handheld launcher | Notes |
+|---|---|---|
+| **Kotlin + Jetpack Compose** (current) | **Best** | Direct access to everything a launcher needs: `PackageManager`, `LauncherApps`, launch intents, SAF, pinned shortcuts, the HOME role. Google's recommended UI toolkit, Material You built in, small memory footprint (matters when the launcher sits behind a heavy emulator). |
+| Flutter | Workable, no gain | Good animation performance, but every Android integration (intents, shortcuts, storage, package list) would still be written in Kotlin behind platform channels. Extra engine memory and APK size. Cross-platform is no benefit because a home launcher is Android-only. |
+| React Native / Capacitor (web) | Poor | D-pad focus handling and smooth 60 fps carousels are harder; every native feature needs a plugin. |
+| C++ with SDL/OpenGL (ES-DE's approach) or Godot/Unity | Only for desktop parity | Full control of rendering and themes, but you rebuild text input, focus, lists and accessibility yourself. Much more work. |
+| Kotlin Multiplatform + Compose Multiplatform | Not needed now | Could later share UI with a desktop build; the launcher parts stay Android-only anyway. |
+
+**Verdict:** keep Kotlin and Jetpack Compose. The problems in section 5 come from the architecture and the emulator
+data, and changing the language would fix neither.
+
+---
+
+## 7. Plan
+
+Done in 0.1.0: own package id and name, current toolchain (section 2), Gradle wrapper, Kotlin sources under
+`src/main/kotlin`, a fresh database schema.
+
+Next steps, in priority order (the first two decide whether games launch):
+
+1. **Emulator and system definitions as data.** A JSON file in the app's assets, overridable by a user file on
+   storage, modeled on ES-DE's command syntax so its tested entries can be reused. Add a "test launch / show intent"
+   screen for debugging.
+2. **Hand emulators `content://` URIs** (SAF from the picked folder, or our own FileProvider), like ES-DE. Remove the
+   StrictMode workaround. Keep raw paths only where an emulator needs them (RetroArch).
+3. **Settings in Jetpack DataStore** behind one `Settings` data class exposed as a single `Flow`. Screens read it
+   directly, which removes the six-places-per-setting pattern.
+4. **One ViewModel per screen** (Games, Apps, Settings, Setup) on top of repositories, and Navigation Compose with
+   type-safe routes. Manual dependency injection is enough at this size; Hilt is optional.
+5. **Database:** schema export on, migration tests, separate tables for artwork attempts and collections, filtering and
+   sorting in SQL, and a stable ROM identity (path relative to the ROM folder plus volume, optional file hash) so an SD
+   card path change keeps metadata.
+6. **Scanner:** group multi-disc games (the `.m3u` wins, its discs are hidden), skip `.bin` files that a `.cue`
+   references, map arcade short names to full titles with a MAME/FBNeo name list, optionally import ES-DE
+   `gamelist.xml`.
+7. **Background work through WorkManager** (scans, scraping), so it survives the launcher being killed.
+8. **Networking via OkHttp or Ktor + kotlinx.serialization**, and a pluggable scraper interface: SteamGridDB,
+   libretro-thumbnails (no API key needed, per platform), ScreenScraper (metadata, hash matching). Pass the platform
+   when searching.
+9. **One input layer** that maps key codes to actions (Confirm, Back, Menu, Next/Previous page, ...), supports
+   remapping, and gives every screen the same focus behavior.
+10. **Quality:** unit tests (title cleaning, emulator choice, intent building), Room migration tests, Compose UI tests
+    for navigation, CI (GitHub Actions), release signing and R8, UI text in `strings.xml`, clear the build warnings.
+11. **Launcher behavior:** `RoleManager` for "set as home", `onNewIntent` so Home returns to the games view.
+
+---
+
+## 8. Feature ideas
+
+**Library**
+- Search with a gamepad-friendly on-screen keyboard.
+- Custom collections, a "Continue playing" row, filters (genre, unplayed, favorites).
+- Duplicate and multi-disc merging, region preference.
+
+**Metadata**
+- Game details page: description, year, genre, players, screenshots, video snaps.
+- Import ES-DE `gamelist.xml` and its downloaded media folder.
+
+**Launching**
+- More systems with tested commands: 3DS, Wii U, PS3, Xbox, Windows/Steam games via Winlator or GameNative.
+- Per-game RetroArch core, launch profiles, a "test launch" screen.
+
+**Play tracking**
+- Play time and session count (time between launch and return; optionally Android's usage stats for accuracy).
+- RetroAchievements profile and progress.
+
+**Look and feel**
+- Theme packs (JSON + images), per-platform logos, colors and backgrounds.
+- Navigation sounds and haptics, background music, screensaver / attract mode.
+
+**Device**
+- Quick panel: Wi-Fi, brightness, volume, battery.
+- A layout for HDMI / TV output.
+
+**Data and family**
+- Scheduled automatic backups, library sync between devices.
+- Kid mode: locked settings, a restricted collection.
+
+---
+
+## 9. Decisions and open questions
+
+Decided:
+- Target device: AYN Odin 3 Portal.
+- Distribution: GitHub releases (sideloaded), so "All files access" can stay.
+- Name: Sunset (for now). Package id `io.github.davidleonel.sunset`.
+- Approach: improve the existing code step by step, keeping a working launcher after every step.
+
+Open:
+1. Which emulators are installed on the Odin, and which of them start games correctly today?
+2. Your top three features from section 8.
+3. Which license to publish under (for example MIT, Apache-2.0 or GPL-3.0).
