@@ -145,6 +145,8 @@ fun GamesScreen(
     onSetInCollection: (Game, Long, Boolean) -> Unit,
     /** Creates a collection and puts the game in it. */
     onCreateCollection: (String, Game) -> Unit,
+    /** Takes a game out of a collection (from that collection's own view). */
+    onRemoveFromCollection: (Game, CollectionInfo) -> Unit,
     onSetGameEmulator: (Game, String?) -> Unit,
     /** Tells the background which image (hero or cover) belongs to the game in focus. */
     onFocusedArtwork: (String?) -> Unit,
@@ -191,6 +193,8 @@ fun GamesScreen(
         favorites + collectionIds + withApps
     }
     val activeFilter = filter?.takeIf { it in platformIds }
+    // The collection whose pill is selected, if any.
+    val openCollection = collections.firstOrNull { collectionFilter(it.id) == activeFilter }
     val chipOptions = remember(platformIds) { listOf<String?>(null) + platformIds }
 
     // Filtered by the selected pill, then ordered by the chosen sort order.
@@ -632,6 +636,8 @@ fun GamesScreen(
             favorite = game.favorite,
             onToggleFavorite = { onToggleFavorite(game) },
             collections = collections,
+            openCollection = openCollection,
+            onRemoveFromOpenCollection = { openCollection?.let { onRemoveFromCollection(game, it) } },
             onSetInCollection = { id, inCollection -> onSetInCollection(game, id, inCollection) },
             onCreateCollection = { onCreateCollection(it, game) },
             emulatorOptions = if (game.kind == GameKind.ROM) Platforms.byId(game.platformId)?.let { Emulators.candidates(it) } else null,

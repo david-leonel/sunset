@@ -441,6 +441,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    /** Takes a game out of one collection and says so. The game stays in the library. */
+    fun removeFromCollection(game: Game, collection: CollectionInfo) {
+        viewModelScope.launch {
+            collectionDao.removeEntry(collection.id, game.id)
+            say("Removed ${game.title} from ${collection.name}")
+        }
+    }
+
     fun setInCollection(game: Game, collectionId: Long, inCollection: Boolean) {
         viewModelScope.launch {
             if (inCollection) {

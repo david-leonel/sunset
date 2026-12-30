@@ -194,7 +194,8 @@ frontends also rely on.
   - *Carousel:* `HorizontalPager`; cards scale and dim with distance from the center.
   - *Tiles:* `LazyRow` of equal tiles with an outline on the selection, plus the dock.
 - **Edit dialog:** rename, favorite, collections (tick boxes plus "New collection"), per-game emulator, find artwork
-  online / pick local image / remove, move back to Apps, uninstall.
+  online / pick local image / remove, move back to Apps, uninstall. While a collection's pill is selected, the dialog
+  offers "Remove from <collection>" and leaves that collection out of the tick-box list.
 - **Settings:** library folders, permission, rescan, collections (create, rename, delete), artwork key, home app, hidden apps, background, display and
   controls, per-platform emulators, emulator status, backup, setup again, debug info.
 - **Setup wizard:** up to 14 pages with live previews. Choices are saved immediately, so "Skip" keeps them.

@@ -226,6 +226,7 @@ fun SunsetRoot(vm: MainViewModel = viewModel()) {
                         collections = collections,
                         onSetInCollection = vm::setInCollection,
                         onCreateCollection = { name, game -> vm.createCollection(name, game) },
+                        onRemoveFromCollection = vm::removeFromCollection,
                         onSetGameEmulator = vm::setGameEmulator,
                         onFocusedArtwork = { focusedArtwork = it },
                         canUninstall = vm::canUninstall,

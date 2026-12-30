@@ -75,6 +75,9 @@ Group any games you like, for example every Metroid game across NES, SNES and GB
 - **Add a game:** edit it (X / Y or long-press), choose **Add to a collection**, then tick a collection or choose
   **New collection**. A game can be in several collections.
 - **Browse:** each collection with games gets its own pill after Favorites. L1 / R1 move through it like a platform.
+- **Remove a game:** while a collection's pill is selected, edit the game and choose **Remove from** that collection.
+  Its other collections are listed separately. Anywhere else, untick the collection in **Collections**. A collection
+  whose last game is removed loses its pill until you add a game again.
 - **Manage:** `Settings > Collections` creates, renames and deletes collections. Deleting a collection never deletes
   its games.
 

@@ -41,6 +41,13 @@ fun EditGameDialog(
     favorite: Boolean,
     onToggleFavorite: () -> Unit,
     collections: List<CollectionInfo>,
+    /**
+     * The collection whose pill is selected, or null. The game can be taken out of it directly, and it
+     * is left out of the list of other collections.
+     */
+    openCollection: CollectionInfo?,
+    /** Takes the game out of [openCollection]. */
+    onRemoveFromOpenCollection: () -> Unit,
     onSetInCollection: (collectionId: Long, inCollection: Boolean) -> Unit,
     /** Creates a collection with this game in it. */
     onCreateCollection: (String) -> Unit,
@@ -56,6 +63,7 @@ fun EditGameDialog(
     var showPicker by remember { mutableStateOf(false) }
     var showEmulators by remember { mutableStateOf(false) }
     var showCollections by remember { mutableStateOf(false) }
+    val otherCollections = collections.filter { it.id != openCollection?.id }
     // The title field only appears after "Rename", so opening this dialog never pops up the keyboard.
     var renaming by remember(game.id) { mutableStateOf(false) }
     val titleFocus = remember { FocusRequester() }
@@ -93,9 +101,20 @@ fun EditGameDialog(
                     onToggleFavorite()
                     onDismiss()
                 }
-                val memberOf = collections.filter { game.id in it.gameIds }.map { it.name }
+                if (openCollection != null && game.id in openCollection.gameIds) {
+                    DialogAction("Remove from ${openCollection.name}") {
+                        onRemoveFromOpenCollection()
+                        onDismiss()
+                    }
+                }
+                val memberOf = otherCollections.filter { game.id in it.gameIds }.map { it.name }
                 DialogAction(
-                    if (memberOf.isEmpty()) "Add to a collection" else "Collections: ${memberOf.joinToString()}",
+                    when {
+                        memberOf.isNotEmpty() && openCollection != null -> "Other collections: ${memberOf.joinToString()}"
+                        memberOf.isNotEmpty() -> "Collections: ${memberOf.joinToString()}"
+                        openCollection != null -> "Add to another collection"
+                        else -> "Add to a collection"
+                    },
                 ) { showCollections = true }
                 if (emulatorOptions != null) {
                     val chosen = emulatorOptions.firstOrNull { it.id == emulatorId }
@@ -170,7 +189,8 @@ fun EditGameDialog(
         CollectionPickerDialog(
             gameId = game.id,
             gameTitle = game.title,
-            collections = collections,
+            collections = otherCollections,
+            hidingOpenCollection = openCollection != null,
             onToggle = onSetInCollection,
             onCreate = onCreateCollection,
             onDismiss = { showCollections = false },

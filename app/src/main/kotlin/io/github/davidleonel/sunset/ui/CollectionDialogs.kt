@@ -49,6 +49,8 @@ fun CollectionPickerDialog(
     gameId: Long,
     gameTitle: String,
     collections: List<CollectionInfo>,
+    /** True when the collection being browsed was left out of [collections]. Only changes the wording. */
+    hidingOpenCollection: Boolean,
     onToggle: (collectionId: Long, inCollection: Boolean) -> Unit,
     onCreate: (String) -> Unit,
     onDismiss: () -> Unit,
@@ -67,14 +69,16 @@ fun CollectionPickerDialog(
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.padding(bottom = 8.dp),
                 )
-                if (collections.isEmpty()) {
-                    Text(
-                        "No collections yet. Make one for a series, for example \"Metroid\".",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(vertical = 8.dp),
-                    )
-                }
+                Text(
+                    when {
+                        collections.isNotEmpty() -> "Tick to add, untick to remove."
+                        hidingOpenCollection -> "No other collections yet."
+                        else -> "No collections yet. Make one for a series, for example \"Metroid\"."
+                    },
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(bottom = 8.dp),
+                )
                 collections.forEach { collection ->
                     val checked = gameId in collection.gameIds
                     Row(
