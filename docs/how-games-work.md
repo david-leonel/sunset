@@ -184,7 +184,8 @@ flowchart TD
   name (tap the header, or Y) and has its own sort order (the chip next to its name, or Y); consoles you haven't
   changed use `Settings > Sort order`. Both are saved (`groups_collapsed` and `group_sorts` in `data/Prefs.kt`).
   Its top bar stays in place and starts with a view menu
-  (Emulation, Recomps, Android; Android isn't built yet), followed by the Favorites and collection pills of that view.
+  (Emulation, Recomps, Android), followed by the Favorites and collection pills of that view. Android shows the same
+  grid and app menu as the Apps page (`AppsGrid` in `ui/AppsScreen.kt`).
   Recomps shows Peanuts Native's and Banana Native's games and Recompa's ports (section 3), one row per app, with the
   same rows, collapsing and sorting.
   There are no platform pills, because every console already has its own row.

@@ -94,7 +94,7 @@ the Apps page, and so do ports you installed some other way. To fetch this, Suns
 | X or Y | Edit the selected game (Groups: X edits, Y opens the console's menu to collapse it or change its sort order) |
 | L1 / R1 | Previous / next platform (Groups: Favorites and collections) |
 | L2 / R2 | Previous / next letter (A-Z order), otherwise ten games back / ahead |
-| D-pad down / up | Tiles view: move to the dock and back. Groups: move between consoles; up from the first one reaches the view menu, A opens it. A on a collapsed console opens it again |
+| D-pad down / up | Tiles view: move to the dock and back. Groups: move between consoles; up from the first one reaches the view menu, A opens it. A on a collapsed console opens it again. In the Android view the D-pad moves through the apps as on the Apps page, and up from the top row reaches the view menu |
 | Select | Apps page |
 | Start | Settings |
 | B | Back |

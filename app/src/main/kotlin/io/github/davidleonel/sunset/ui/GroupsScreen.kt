@@ -7,6 +7,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
@@ -29,6 +30,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.pager.HorizontalPager
@@ -64,11 +66,13 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.key.Key
@@ -106,7 +110,7 @@ enum class LibraryView(val label: String) {
     EMULATION("Emulation"),
     /** Games that run natively instead of in an emulator (for now, those built by Peanuts Native). */
     RECOMPS("Recomps"),
-    /** Every Android app. Not built yet. */
+    /** The Android apps and shortcuts, as on the Apps page. */
     ANDROID("Android"),
 }
 
@@ -162,7 +166,7 @@ private class OpenMenu(val entries: List<MenuEntry>, val anchor: MenuAnchor)
 
 /**
  * The Groups menu style. The top bar never scrolls away: the view menu (Emulation, Recomps, Android),
- * then the Favorites and collection pills, then Apps and Settings. Under it, the Emulation and Recomps
+ * then the Favorites and collection pills, then Settings (the apps are the Android view). Under it, the Emulation and Recomps
  * views stack one carousel per console (or per recomp app, such as Peanuts Native). Each row can be
  * collapsed to its name and has its own sort order.
  *
@@ -215,6 +219,12 @@ fun GroupsScreen(
     onPickFolder: () -> Unit,
     /** Looks through the ROM folders again (offered while Recomps is empty). */
     onRescan: () -> Unit,
+    /** The Android view: the same apps and shortcuts as the Apps page, with the same menu. */
+    apps: List<Game>,
+    onLaunchApp: (Game) -> Unit,
+    onAddToGames: (Game) -> Unit,
+    onHideApp: (Game) -> Unit,
+    onRemoveShortcut: (Game) -> Unit,
 ) {
     val focus = remember { FocusRequester() }
     val scope = rememberCoroutineScope()
@@ -294,9 +304,36 @@ fun GroupsScreen(
         if (index >= 0) runCatching { chipListState.animateScrollToItem(index) }
     }
 
-    // Keep keyboard / gamepad focus on the screen so the D-pad works without touching anything.
+    // The Android view's grid. Its tiles take the focus themselves, like on the Apps page, so the
+    // D-pad moves through them as usual; this screen only steps in at the grid's top row.
+    val appsGridState = rememberLazyGridState()
+    // Follows the last tile that had the focus, so the D-pad comes back to it from the menu button.
+    val appFocus = remember { FocusRequester() }
+    var appsFocused by remember { mutableStateOf(false) }
+    var focusedAppIndex by remember { mutableIntStateOf(0) }
+    val showingApps = view == LibraryView.ANDROID && apps.isNotEmpty()
+    val appFocusIndex = focusedAppIndex.coerceIn(0, (apps.size - 1).coerceAtLeast(0))
+
+    // Puts the focus back on the last focused app (the first one to begin with), once it is on screen.
+    suspend fun focusFirstApp() {
+        if (appsGridState.layoutInfo.visibleItemsInfo.none { it.index == appFocusIndex }) {
+            runCatching { appsGridState.scrollToItem(appFocusIndex) }
+        }
+        repeat(5) {
+            if (runCatching { appFocus.requestFocus() }.isSuccess) return
+            withFrameNanos { }
+        }
+    }
+
+    // The focused app is in the grid's first row, so up leaves the grid for the menu button.
+    fun onFirstAppRow(): Boolean =
+        appsGridState.layoutInfo.visibleItemsInfo.firstOrNull { it.index == focusedAppIndex }?.row == 0
+
+    // Keep keyboard / gamepad focus on the screen so the D-pad works without touching anything. The
+    // Android view puts it on its first app instead.
     LaunchedEffect(editing, view) {
-        if (editing == null) runCatching { focus.requestFocus() }
+        if (editing != null) return@LaunchedEffect
+        if (showingApps && !barFocus) focusFirstApp() else runCatching { focus.requestFocus() }
     }
 
     // The blurred artwork background follows the selected game.
@@ -305,8 +342,11 @@ fun GroupsScreen(
         if (focusedArt != null) onFocusedArtwork(focusedArt)
     }
 
-    // B / back: close a menu first, then step from the menu button back down to the games.
-    BackHandler(enabled = barFocus && hasGames) { barFocus = false }
+    // B / back: close a menu first, then step from the menu button back down to the games (or apps).
+    BackHandler(enabled = barFocus && (hasGames || showingApps)) {
+        barFocus = false
+        if (showingApps && !appsFocused) scope.launch { focusFirstApp() }
+    }
     BackHandler(enabled = menu != null) { menu = null }
 
     // L2 / R2 badge, as in the other menu styles.
@@ -344,8 +384,8 @@ fun GroupsScreen(
 
     fun pick(choice: LibraryView) {
         onViewChange(choice)
-        // The Android view has nothing to move through yet, so the D-pad stays on the menu button.
-        barFocus = choice == LibraryView.ANDROID
+        // With no apps there is nothing to move through, so the D-pad stays on the menu button.
+        barFocus = choice == LibraryView.ANDROID && apps.isEmpty()
     }
 
     fun openViewMenu() = showMenu(
@@ -431,9 +471,37 @@ fun GroupsScreen(
                 if (barFocus) {
                     return@onPreviewKeyEvent when (event.key) {
                         confirm, Key.DirectionCenter, Key.Enter, Key.NumPadEnter -> { openViewMenu(); true }
-                        // Without games, let Compose move focus on to whatever button the page shows.
-                        Key.DirectionDown -> { barFocus = false; hasGames }
-                        Key.DirectionUp, Key.DirectionLeft, Key.DirectionRight -> true
+                        Key.DirectionDown -> {
+                            barFocus = false
+                            when {
+                                // Back onto the app that had the focus, or the first one.
+                                showingApps -> { if (!appsFocused) scope.launch { focusFirstApp() }; true }
+                                // Without games, let Compose move focus on to whatever button the page shows.
+                                else -> hasGames
+                            }
+                        }
+                        // X / Y would open the menu of the app that still holds the focus underneath.
+                        Key.DirectionUp, Key.DirectionLeft, Key.DirectionRight, Key.ButtonX, Key.ButtonY -> true
+                        else -> false
+                    }
+                }
+
+                // The Android view: the tiles handle A and X / Y themselves and Compose moves the focus
+                // between them. Up from the first row goes to the menu button.
+                if (showingApps) {
+                    return@onPreviewKeyEvent when (event.key) {
+                        Key.DirectionUp -> when {
+                            !appsFocused -> { scope.launch { focusFirstApp() }; true }
+                            onFirstAppRow() -> {
+                                barFocus = true
+                                // Off the tile, so only the menu button looks selected.
+                                runCatching { focus.requestFocus() }
+                                true
+                            }
+                            else -> false
+                        }
+                        Key.DirectionDown, Key.DirectionLeft, Key.DirectionRight ->
+                            if (!appsFocused) { scope.launch { focusFirstApp() }; true } else false
                         else -> false
                     }
                 }
@@ -522,9 +590,7 @@ fun GroupsScreen(
                     CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
                     Spacer(Modifier.width(8.dp))
                 }
-                IconButton(onClick = onOpenApps) {
-                    Icon(AppsIcon, contentDescription = "Apps")
-                }
+                // No Apps button here: the Android view in the menu shows the apps.
                 IconButton(onClick = onOpenSettings) {
                     Icon(Icons.Default.Settings, contentDescription = "Settings")
                 }
@@ -532,13 +598,37 @@ fun GroupsScreen(
 
             Box(Modifier.weight(1f).fillMaxWidth()) {
                 when {
-                    view == LibraryView.ANDROID -> ComingLater(
-                        title = "Android",
-                        body = "All your Android apps will show up here. This view comes in a later version. " +
-                            "Until then, your apps are on the Apps page.",
-                        button = "Open the Apps page",
-                        onClick = onOpenApps,
-                    )
+                    // The same apps, grid and menu as the Apps page, under a title like the consoles' names.
+                    view == LibraryView.ANDROID -> Column(Modifier.fillMaxSize()) {
+                        Box(
+                            Modifier.fillMaxWidth().height(44.dp).padding(horizontal = 16.dp),
+                            contentAlignment = Alignment.CenterStart,
+                        ) {
+                            Text(
+                                "Apps",
+                                style = MaterialTheme.typography.titleMedium,
+                                color = MaterialTheme.colorScheme.onSurface,
+                            )
+                        }
+                        AppsGrid(
+                            apps = apps,
+                            swapAB = swapAB,
+                            onLaunch = onLaunchApp,
+                            onAddToGames = onAddToGames,
+                            onHide = onHideApp,
+                            canUninstall = canUninstall,
+                            onUninstall = onUninstall,
+                            onRemoveShortcut = onRemoveShortcut,
+                            focusTarget = appFocus,
+                            focusTargetIndex = appFocusIndex,
+                            state = appsGridState,
+                            onTileFocused = { focusedAppIndex = it },
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .onFocusChanged { appsFocused = it.hasFocus }
+                                .focusGroup(),
+                        )
+                    }
                     games == null -> Unit
                     // Recomps are found in the ROM folders too, so without those there is nothing to look in.
                     groups.isEmpty() && (view == LibraryView.EMULATION || !hasAccess || romRoots.isEmpty()) -> EmptyState(

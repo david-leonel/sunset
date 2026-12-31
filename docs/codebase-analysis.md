@@ -72,7 +72,7 @@ app/src/main/kotlin/io/github/davidleonel/sunset/
     TilesView.kt           Tile-row layout
     GroupsScreen.kt        Groups menu style: sticky top bar with the view menu, one row per console
     Dock.kt                Bottom dock (up to 8 apps + Apps + Settings), its dialogs
-    AppsScreen.kt          Grid of apps and shortcuts
+    AppsScreen.kt          Apps page; its grid and app menu (AppsGrid) are also the Groups style's Android view
     EditGameDialog.kt      Rename, favorite, collections, per-game emulator, artwork, move/uninstall
     CollectionDialogs.kt   Pick a game's collections, name a collection, manage collections (Settings)
     ArtworkPickerDialog.kt Browse SteamGridDB covers
@@ -201,7 +201,8 @@ frontends also rely on.
     screen, so the D-pad drives the console in focus and every console keeps its place. Each console's header collapses
     it and holds its own sort order; both are saved in `Prefs` (`collapsedGroups`, `groupSorts`). Menus (views, sort
     order, Y's console menu) are drawn inside the screen by one `PopupMenu`. The bar has a view menu (Emulation, Recomps, Android; the view is kept in `SunsetRoot`, not saved)
-    and only the Favorites and collection pills.
+    and only the Favorites and collection pills. The Android view is the Apps page's `AppsGrid`: its tiles take the
+    focus themselves, and `GroupsScreen` only moves it between the grid's top row and the view menu button.
 - **Edit dialog:** rename, favorite, collections (tick boxes plus "New collection"), per-game emulator, find artwork
   online / pick local image / remove, move back to Apps, uninstall. While a collection's pill is selected, the dialog
   offers "Remove from <collection>" and leaves that collection out of the tick-box list.
