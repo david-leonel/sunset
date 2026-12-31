@@ -185,7 +185,13 @@ fun SetupScreen(
                         selected = menuStyle,
                         onSelect = onMenuStyle,
                         label = { it.label },
-                    ) { option, _ -> if (option == MenuStyle.CAROUSEL) CarouselPreview() else TilesPreview() }
+                    ) { option, _ ->
+                        when (option) {
+                            MenuStyle.CAROUSEL -> CarouselPreview()
+                            MenuStyle.TILES -> TilesPreview()
+                            MenuStyle.GROUPS -> GroupsPreview()
+                        }
+                    }
 
                     Step.Titles -> OptionCards(
                         availableHeight = cardsHeight,
@@ -350,7 +356,8 @@ private fun pageText(step: Step): Pair<String, String> = when (step) {
         "A games launcher for your handheld that follows Material You. A few quick choices to make it yours. " +
         "You can change all of them later in Settings."
     Step.Menu -> "How should your games look?" to
-        "Carousel keeps one game in the centre. Tiles shows a row you scroll through, with an app dock along the bottom."
+        "Carousel keeps one game in the centre. Tiles shows a row you scroll through, with an app dock along the bottom. " +
+        "Groups gives each console its own row, one below the other."
     Step.Titles -> "Show game titles?" to "Titles can appear under the artwork, or you can keep it to artwork only."
     Step.Shape -> "Cover shape" to
         "Most covers on SteamGridDB are portrait like a game box. Square covers suit cartridges, discs and apps. " +
@@ -552,6 +559,50 @@ private fun TilesPreview() {
             horizontalArrangement = Arrangement.spacedBy(5.dp),
         ) {
             repeat(4) { Box(Modifier.size(10.dp).clip(CircleShape).background(MaterialTheme.colorScheme.tertiary.copy(alpha = 0.7f))) }
+        }
+    }
+}
+
+@Composable
+private fun GroupsPreview() {
+    Column(
+        Modifier.fillMaxSize().padding(horizontal = 10.dp, vertical = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(5.dp),
+    ) {
+        // The top bar: the view menu, then two pills.
+        Row(
+            Modifier.fillMaxWidth().height(12.dp),
+            horizontalArrangement = Arrangement.spacedBy(5.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Box(Modifier.width(34.dp).height(12.dp).clip(CircleShape).background(MaterialTheme.colorScheme.secondaryContainer))
+            repeat(2) {
+                Box(Modifier.width(22.dp).height(10.dp).clip(CircleShape).background(MaterialTheme.colorScheme.surfaceContainerHighest))
+            }
+        }
+        // Two consoles, each with its name and a carousel that starts at the left edge with the
+        // selected game. The second one is out of focus.
+        repeat(2) { row ->
+            Column(Modifier.weight(1f).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                Box(
+                    Modifier.width(30.dp).height(4.dp).clip(CircleShape)
+                        .background(MaterialTheme.colorScheme.onSurface.copy(alpha = if (row == 0) 0.75f else 0.4f)),
+                )
+                Row(
+                    Modifier.weight(1f).fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    val side = MaterialTheme.colorScheme.surfaceContainerHighest
+                    val first = if (row == 0) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.secondaryContainer
+                    listOf(if (row == 0) 1f else 0.85f, 0.68f, 0.68f, 0.68f, 0.68f).forEachIndexed { i, height ->
+                        MiniCover(
+                            Modifier.fillMaxHeight(height).aspectRatio(2f / 3f, matchHeightConstraintsFirst = true),
+                            color = if (i == 0) first else side,
+                        )
+                    }
+                }
+            }
         }
     }
 }

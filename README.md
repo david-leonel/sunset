@@ -1,7 +1,7 @@
 # Sunset
 
 A games launcher for Android handhelds, developed on an AYN Odin 3 Portal. It shows your ROMs and chosen apps in a
-carousel or a row of tiles, starts games in external emulators, and can be your home screen.
+carousel, a row of tiles or one row per console, starts games in external emulators, and can be your home screen.
 
 How the code is organized, its known problems and the plan for it are in
 [docs/codebase-analysis.md](docs/codebase-analysis.md).
@@ -16,7 +16,7 @@ flowchart LR
     FOLDERS["ROM folders<br/>on your device"] --> SCANNER
     subgraph SUNSET ["Sunset"]
         SCANNER["Scanner"] --> DB[("Library<br/>database")]
-        DB --> VIEW["Games view<br/>tiles or carousel"]
+        DB --> VIEW["Games view<br/>carousel, tiles or groups"]
         VIEW -->|"press A"| PICK["Pick an<br/>emulator"]
     end
     SGDB["SteamGridDB<br/>(optional)"] -.->|"covers"| DB
@@ -66,10 +66,10 @@ PS Vita games are small `.psvita` text files whose first line is the title id (f
 |---|---|
 | D-pad left / right | Move through the games |
 | A | Launch the selected game |
-| X or Y | Edit the selected game |
-| L1 / R1 | Previous / next platform |
+| X or Y | Edit the selected game (Groups: X edits, Y opens the console's menu to collapse it or change its sort order) |
+| L1 / R1 | Previous / next platform (Groups: Favorites and collections) |
 | L2 / R2 | Previous / next letter (A-Z order), otherwise ten games back / ahead |
-| D-pad down / up | Tiles view: move to the dock and back |
+| D-pad down / up | Tiles view: move to the dock and back. Groups: move between consoles; up from the first one reaches the view menu, A opens it. A on a collapsed console opens it again |
 | Select | Apps page |
 | Start | Settings |
 | B | Back |

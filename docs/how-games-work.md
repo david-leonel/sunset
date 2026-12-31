@@ -8,7 +8,7 @@ flowchart LR
     FOLDERS["ROM folders<br/>on your device"] --> SCANNER
     subgraph SUNSET ["Sunset"]
         SCANNER["Scanner"] --> DB[("Library<br/>database")]
-        DB --> VIEW["Games view<br/>tiles or carousel"]
+        DB --> VIEW["Games view<br/>carousel, tiles or groups"]
         VIEW -->|"press A"| PICK["Pick an<br/>emulator"]
     end
     SGDB["SteamGridDB<br/>(optional)"] -.->|"covers"| DB
@@ -125,12 +125,14 @@ cover) shows up on screen right away.
 ```mermaid
 flowchart TD
     DB[("Database<br/>games table")] -->|"every change"| ROOT["SunsetRoot:<br/>keep games-view entries"]
-    ROOT --> FILTER["GamesScreen:<br/>filter by the selected pill,<br/>then sort"]
-    FILTER --> STYLE{"Menu<br/>style"}
-    STYLE -->|Tiles| TILES["TileRow"]
-    STYLE -->|Carousel| CAROUSEL["Carousel"]
+    ROOT --> STYLE{"Menu<br/>style"}
+    STYLE -->|"Carousel or Tiles"| FILTER["GamesScreen:<br/>filter by the selected pill,<br/>then sort"]
+    STYLE -->|Groups| GROUPS["GroupsScreen:<br/>filter by the selected pill,<br/>one sorted row per console"]
+    FILTER -->|Tiles| TILES["TileRow"]
+    FILTER -->|Carousel| CAROUSEL["Carousel"]
     TILES --> CARD["One GameCard per game"]
     CAROUSEL --> CARD
+    GROUPS --> CARD
     CARD --> COVER{"Cover?"}
     COVER -->|yes| IMG["Cover image"]
     COVER -->|no| TEXT["System name<br/>and title as text"]
@@ -142,6 +144,14 @@ flowchart TD
 - **Sort order** (`Settings > Sort order`): recently played, A-Z, or recently added.
 - **Tiles** (`ui/TilesView.kt`) show as many equal tiles as fit, with an outline on the selected one. **Carousel**
   keeps the selected game in the middle.
+- **Groups** (`ui/GroupsScreen.kt`) puts each console in its own row, one below the other and A-Z by console name,
+  with apps in the games view as a last "Apps" row. Each row is a carousel that starts at the left edge: the selected
+  game is the first one shown, at full size, and the rest are smaller and faded. Each console can be collapsed to its
+  name (tap the header, or Y) and has its own sort order (the chip next to its name, or Y); consoles you haven't
+  changed use `Settings > Sort order`. Both are saved (`groups_collapsed` and `group_sorts` in `data/Prefs.kt`).
+  Its top bar stays in place and starts with a view menu
+  (Emulation, Recomps, Android; only Emulation is built so far), followed by the Favorites and collection pills.
+  There are no platform pills, because every console already has its own row.
 - **Covers** come from SteamGridDB once you enter an API key in `Settings > Artwork`. Sunset searches by title, saves
   the image on the device (`data/ArtworkRepository.kt`) and keeps it in memory (`ui/CoverImage.kt`), so covers work
   offline. Without a cover, a tile shows the system name and the title as text.
@@ -233,6 +243,7 @@ the details go to `Settings > About > Copy debug info`.
 | The games table | `data/Game.kt`, `data/GameDao.kt` |
 | Filtering, pills and sorting | `ui/GamesScreen.kt` |
 | Tiles | `ui/TilesView.kt` |
+| Groups (one row per console, view menu) | `ui/GroupsScreen.kt` |
 | Covers | `data/ArtworkRepository.kt`, `ui/CoverImage.kt` |
 | Choosing the emulator | `MainViewModel.kt` (`launchGame`), `data/Emulators.kt` (`resolve`) |
 | Building the launch request | `data/EmulatorLauncher.kt` |

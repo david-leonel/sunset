@@ -655,6 +655,7 @@ fun SettingsScreen(
                             subtitle = when (style) {
                                 MenuStyle.CAROUSEL -> "One game in the centre, the others slide past it"
                                 MenuStyle.TILES -> "A row of tiles with an outline on the selected one, plus an app dock"
+                                MenuStyle.GROUPS -> "One row per console, one below the other, with a menu to switch views"
                             },
                             selected = menuStyle == style,
                             enabled = true,

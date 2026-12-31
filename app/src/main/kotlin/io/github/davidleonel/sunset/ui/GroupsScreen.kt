@@ -1,0 +1,984 @@
+package io.github.davidleonel.sunset.ui
+
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.focusable
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.PageSize
+import androidx.compose.foundation.pager.PagerState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.automirrored.filled.List
+import androidx.compose.material.icons.filled.ArrowDropDown
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.Menu
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Star
+import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.util.lerp
+import io.github.davidleonel.sunset.data.CollectionInfo
+import io.github.davidleonel.sunset.data.Emulators
+import io.github.davidleonel.sunset.data.Game
+import io.github.davidleonel.sunset.data.GameKind
+import io.github.davidleonel.sunset.data.Platforms
+import io.github.davidleonel.sunset.data.RomRoot
+import io.github.davidleonel.sunset.data.SortOrder
+import kotlin.math.absoluteValue
+import kotlin.math.roundToInt
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+
+/** What the Groups menu style shows under its top bar. Chosen from the menu at the top left. */
+enum class LibraryView(val label: String) {
+    /** ROMs, plus apps moved into the games view: one row per console. */
+    EMULATION("Emulation"),
+    /** Recompiled ports of console games. Not built yet. */
+    RECOMPS("Recomps"),
+    /** Every Android app. Not built yet. */
+    ANDROID("Android"),
+}
+
+/** Group id for the apps and shortcuts moved into the games view. Platform ids never start with underscores. */
+private const val APPS_GROUP = "__apps"
+
+/** One row of the Emulation view: a console, the order its games are in, and those games (filtered and sorted). */
+private data class GameGroup(val id: String, val title: String, val sort: SortOrder, val games: List<Game>)
+
+/**
+ * One row per console, A-Z by console name, then one row for apps in the games view (if there are any).
+ * Each console uses its own sort order from [groupSorts], or [defaultSort] when it has none.
+ */
+private fun groupGames(games: List<Game>, defaultSort: SortOrder, groupSorts: Map<String, SortOrder>): List<GameGroup> {
+    fun group(id: String, title: String, list: List<Game>): GameGroup {
+        val sort = groupSorts[id] ?: defaultSort
+        return GameGroup(id, title, sort, list.sortedFor(sort))
+    }
+    val consoles = games
+        .filter { it.kind == GameKind.ROM }
+        .groupBy { it.platformId.orEmpty() }
+        .map { (id, list) -> group(id, Platforms.byId(id)?.name ?: id.ifEmpty { "Other" }, list) }
+        .sortedBy { it.title.lowercase() }
+    val apps = games.filter { it.kind != GameKind.ROM }
+    return if (apps.isEmpty()) consoles else consoles + group(APPS_GROUP, "Apps", apps)
+}
+
+/** One row of a pop-up menu. */
+private data class MenuEntry(val label: String, val checked: Boolean, val onPick: () -> Unit)
+
+/** The control a pop-up menu belongs to: its left edge, top and bottom, in pixels. */
+private data class MenuAnchor(val x: Int, val top: Int, val bottom: Int) {
+    fun relativeTo(origin: IntOffset) = MenuAnchor(x - origin.x, top - origin.y, bottom - origin.y)
+}
+
+private fun LayoutCoordinates.toAnchor(): MenuAnchor {
+    val bounds = boundsInRoot()
+    return MenuAnchor(bounds.left.roundToInt(), bounds.top.roundToInt(), bounds.bottom.roundToInt())
+}
+
+/** An open pop-up menu, with its anchor in this screen's own coordinates. */
+private class OpenMenu(val entries: List<MenuEntry>, val anchor: MenuAnchor)
+
+/**
+ * The Groups menu style. The top bar never scrolls away: the view menu (Emulation, Recomps, Android),
+ * then the Favorites and collection pills, then Apps and Settings. Under it, the Emulation view
+ * stacks one carousel per console. Each console can be collapsed to its name and has its own sort order.
+ *
+ * Gamepad: D-pad up / down moves between consoles and left / right through a console's games. Up from
+ * the first console reaches the view menu button, and A opens the menu. Y opens the console's menu
+ * (collapse, sort order), and A on a collapsed console opens it again. L1 / R1 step through the
+ * pills, L2 / R2 jump inside the current console.
+ */
+@Composable
+fun GroupsScreen(
+    games: List<Game>?,
+    /** The view chosen in the top bar menu. Kept by the caller so it survives a visit to Settings. */
+    view: LibraryView,
+    onViewChange: (LibraryView) -> Unit,
+    hasAccess: Boolean,
+    romRoots: List<RomRoot>,
+    scanning: Boolean,
+    swapAB: Boolean,
+    showTitles: Boolean,
+    /** Square (1:1) covers instead of portrait (2:3). */
+    squareArt: Boolean,
+    /** Highlight colour of the selected palette (focus outlines). */
+    accent: Color,
+    /** The sort order from Settings, for consoles that don't have their own. */
+    sortOrder: SortOrder,
+    /** Sort orders picked for single consoles, by group id. */
+    groupSorts: Map<String, SortOrder>,
+    onGroupSort: (String, SortOrder) -> Unit,
+    /** Ids of the consoles that are folded down to their name. */
+    collapsedGroups: Set<String>,
+    onGroupCollapsed: (String, Boolean) -> Unit,
+    showHints: Boolean,
+    installedEmulators: Set<String>,
+    onToggleFavorite: (Game) -> Unit,
+    collections: List<CollectionInfo>,
+    onSetInCollection: (Game, Long, Boolean) -> Unit,
+    onCreateCollection: (String, Game) -> Unit,
+    onRemoveFromCollection: (Game, CollectionInfo) -> Unit,
+    onSetGameEmulator: (Game, String?) -> Unit,
+    onFocusedArtwork: (String?) -> Unit,
+    canUninstall: (Game) -> Boolean,
+    onUninstall: (Game) -> Unit,
+    onLaunch: (Game) -> Unit,
+    onRename: (Game, String) -> Unit,
+    onMoveToApps: (Game) -> Unit,
+    artwork: ArtworkActions,
+    onOpenApps: () -> Unit,
+    onOpenSettings: () -> Unit,
+    onRequestAccess: () -> Unit,
+    onPickFolder: () -> Unit,
+) {
+    val focus = remember { FocusRequester() }
+    val scope = rememberCoroutineScope()
+    var filter by rememberSaveable { mutableStateOf<String?>(null) }
+    var editing by remember { mutableStateOf<Game?>(null) }
+    val chipListState = rememberLazyListState()
+
+    // The console in focus, by id so it follows a console whose row moves (a rescan, a new console).
+    var focusedGroupId by remember { mutableStateOf<String?>(null) }
+    // True while the D-pad is on the view menu button instead of the games.
+    var barFocus by remember { mutableStateOf(false) }
+    // The pop-up menu that is open (views, a console's sort order, a console's options), if any,
+    // and the row the D-pad is on.
+    var menu by remember { mutableStateOf<OpenMenu?>(null) }
+    var menuIndex by remember { mutableIntStateOf(0) }
+    // Where the controls that open menus are, so a menu opens next to its control.
+    var rootOffset by remember { mutableStateOf(IntOffset.Zero) }
+    var viewButtonAnchor by remember { mutableStateOf(MenuAnchor(0, 0, 0)) }
+    val headerAnchors = remember { mutableMapOf<String, MenuAnchor>() }
+
+    val all = games.orEmpty()
+    // Favorites first (while something is a favorite), then each collection that has games here.
+    val pillIds = remember(all, collections) {
+        val inView = all.map { it.id }.toSet()
+        val favorites = if (all.any { it.favorite }) listOf(FAVORITES_FILTER) else emptyList()
+        favorites + collections.filter { c -> c.gameIds.any { it in inView } }.map { collectionFilter(it.id) }
+    }
+    val showPills = view == LibraryView.EMULATION && pillIds.isNotEmpty()
+    val activeFilter = filter?.takeIf { it in pillIds }
+    val openCollection = collections.firstOrNull { collectionFilter(it.id) == activeFilter }
+
+    val groups = remember(all, activeFilter, sortOrder, groupSorts, collections) {
+        val filtered = when {
+            activeFilter == null -> all
+            activeFilter == FAVORITES_FILTER -> all.filter { it.favorite }
+            else -> {
+                val ids = collections.firstOrNull { collectionFilter(it.id) == activeFilter }?.gameIds.orEmpty()
+                all.filter { it.id in ids }
+            }
+        }
+        groupGames(filtered, sortOrder, groupSorts)
+    }
+    val hasGames = view == LibraryView.EMULATION && groups.isNotEmpty()
+    val groupIndex = groups.indexOfFirst { it.id == focusedGroupId }.coerceAtLeast(0)
+    val currentGroup = groups.getOrNull(groupIndex)
+
+    // One carousel per console. They live here rather than in the rows so the D-pad can move the
+    // console in focus, and a console keeps its place while it is scrolled off-screen or collapsed.
+    // A different pill starts every console on its first game again.
+    // Remembered once and reading everything through State, so the rows and the key handler always get
+    // the same, current carousel. (A reference to a local function would compare equal across
+    // recompositions and could keep handing out an old one.)
+    val groupsState = rememberUpdatedState(groups)
+    val filterState = rememberUpdatedState(activeFilter)
+    val pagerFor: (String) -> PagerState = remember {
+        val pagers = mutableMapOf<String, PagerState>()
+        val lookup: (String) -> PagerState = { groupId ->
+            pagers.getOrPut("${filterState.value}|$groupId") {
+                PagerState(pageCount = { groupsState.value.firstOrNull { it.id == groupId }?.games?.size ?: 0 })
+            }
+        }
+        lookup
+    }
+    // The selected game: the first one shown in the console in focus. None while that console is collapsed.
+    val current = currentGroup
+        ?.takeIf { it.id !in collapsedGroups }
+        ?.let { it.games.getOrNull(pagerFor(it.id).currentPage) }
+
+    // A different pill starts again on the first console.
+    LaunchedEffect(activeFilter) { focusedGroupId = null }
+
+    // L1 / R1 can change the pill while it is off-screen, so bring it into view.
+    LaunchedEffect(activeFilter, pillIds) {
+        val index = pillIds.indexOf(activeFilter)
+        if (index >= 0) runCatching { chipListState.animateScrollToItem(index) }
+    }
+
+    // Keep keyboard / gamepad focus on the screen so the D-pad works without touching anything.
+    LaunchedEffect(editing, view) {
+        if (editing == null) runCatching { focus.requestFocus() }
+    }
+
+    // The blurred artwork background follows the selected game.
+    val focusedArt = current?.let { it.heroUri ?: it.artworkUri }
+    LaunchedEffect(focusedArt, view) {
+        if (view == LibraryView.EMULATION && focusedArt != null) onFocusedArtwork(focusedArt)
+    }
+
+    // B / back: close a menu first, then step from the menu button back down to the games.
+    BackHandler(enabled = barFocus && hasGames) { barFocus = false }
+    BackHandler(enabled = menu != null) { menu = null }
+
+    // L2 / R2 badge, as in the other menu styles.
+    var jumpLabel by remember { mutableStateOf<String?>(null) }
+    var jumpPings by remember { mutableIntStateOf(0) }
+    LaunchedEffect(jumpPings) {
+        if (jumpPings > 0) {
+            delay(900)
+            jumpLabel = null
+        }
+    }
+
+    fun focusGroup(group: GameGroup) {
+        focusedGroupId = group.id
+        barFocus = false
+    }
+
+    // Left / right: slide the console's carousel one game, counting from where it is heading so
+    // quick presses add up.
+    fun move(group: GameGroup, delta: Int) {
+        val pager = pagerFor(group.id)
+        val target = (pager.targetPage + delta).coerceIn(0, group.games.lastIndex)
+        scope.launch { pager.animateScrollToPage(target) }
+    }
+
+    fun showMenu(entries: List<MenuEntry>, anchor: MenuAnchor, highlighted: Int) {
+        menuIndex = highlighted.coerceIn(0, entries.lastIndex)
+        menu = OpenMenu(entries, anchor.relativeTo(rootOffset))
+    }
+
+    fun choose(entry: MenuEntry) {
+        menu = null
+        entry.onPick()
+    }
+
+    fun pick(choice: LibraryView) {
+        onViewChange(choice)
+        // The other views have nothing to move through yet, so the D-pad stays on the menu button.
+        barFocus = choice != LibraryView.EMULATION
+    }
+
+    fun openViewMenu() = showMenu(
+        LibraryView.entries.map { option -> MenuEntry(option.label, option == view) { pick(option) } },
+        viewButtonAnchor,
+        view.ordinal,
+    )
+
+    fun setSort(group: GameGroup, order: SortOrder) {
+        if (order == group.sort) return
+        onGroupSort(group.id, order)
+        // In a new order the console starts on its first game again.
+        scope.launch { pagerFor(group.id).scrollToPage(0) }
+    }
+
+    fun openSortMenu(group: GameGroup, anchor: MenuAnchor) = showMenu(
+        SortOrder.entries.map { order -> MenuEntry(order.label, order == group.sort) { setSort(group, order) } },
+        anchor,
+        SortOrder.entries.indexOf(group.sort),
+    )
+
+    // Y: everything the console's header offers, for the gamepad. [collapsed] is passed in by the
+    // caller, who has just read it, so the menu never acts on an old value.
+    fun openConsoleMenu(group: GameGroup, collapsed: Boolean) {
+        val entries = listOf(MenuEntry(if (collapsed) "Expand" else "Collapse", false) { onGroupCollapsed(group.id, !collapsed) }) +
+            SortOrder.entries.map { order -> MenuEntry("Sort: ${order.label}", order == group.sort) { setSort(group, order) } }
+        showMenu(entries, headerAnchors[group.id] ?: viewButtonAnchor, 0)
+    }
+
+    fun cycleFilter(step: Int) {
+        if (!showPills) return
+        val options = listOf<String?>(null) + pillIds
+        val index = options.indexOf(activeFilter)
+        filter = options[(index + step + options.size) % options.size]
+    }
+
+    fun jump(direction: Int) {
+        val group = currentGroup ?: return
+        val list = group.games
+        if (list.isEmpty()) return
+        val pager = pagerFor(group.id)
+        val index = pager.targetPage.coerceIn(0, list.lastIndex)
+        val alphabetical = group.sort == SortOrder.ALPHABETICAL
+        val target = if (alphabetical) letterJumpTarget(list, index, direction)
+        else (index + direction * 10).coerceIn(0, list.lastIndex)
+        scope.launch { pager.scrollToPage(target) }
+        jumpLabel = if (alphabetical) letterOf(list[target]).toString() else "${target + 1} / ${list.size}"
+        jumpPings++
+    }
+
+    Box(
+        Modifier
+            .fillMaxSize()
+            .onGloballyPositioned { coordinates ->
+                val position = coordinates.positionInRoot()
+                rootOffset = IntOffset(position.x.roundToInt(), position.y.roundToInt())
+            }
+            .focusRequester(focus)
+            .onPreviewKeyEvent { event ->
+                if (event.type != KeyEventType.KeyDown || editing != null) return@onPreviewKeyEvent false
+                val confirm = if (swapAB) Key.ButtonB else Key.ButtonA
+                val back = if (swapAB) Key.ButtonA else Key.ButtonB
+
+                val open = menu
+                if (open != null) {
+                    return@onPreviewKeyEvent when (event.key) {
+                        Key.DirectionUp -> { menuIndex = (menuIndex - 1).coerceAtLeast(0); true }
+                        Key.DirectionDown -> { menuIndex = (menuIndex + 1).coerceAtMost(open.entries.lastIndex); true }
+                        confirm, Key.DirectionCenter, Key.Enter, Key.NumPadEnter -> { choose(open.entries[menuIndex]); true }
+                        // Back closes the menu (BackHandler above). Every other button is ignored meanwhile.
+                        back, Key.Back, Key.Escape -> false
+                        else -> true
+                    }
+                }
+
+                when (event.key) {
+                    Key.ButtonStart, Key.Menu -> { onOpenSettings(); return@onPreviewKeyEvent true }
+                    Key.ButtonSelect -> { onOpenApps(); return@onPreviewKeyEvent true }
+                    Key.ButtonL1 -> { cycleFilter(-1); return@onPreviewKeyEvent true }
+                    Key.ButtonR1 -> { cycleFilter(1); return@onPreviewKeyEvent true }
+                }
+
+                if (barFocus) {
+                    return@onPreviewKeyEvent when (event.key) {
+                        confirm, Key.DirectionCenter, Key.Enter, Key.NumPadEnter -> { openViewMenu(); true }
+                        // Without games, let Compose move focus on to whatever button the page shows.
+                        Key.DirectionDown -> { barFocus = false; hasGames }
+                        Key.DirectionUp, Key.DirectionLeft, Key.DirectionRight -> true
+                        else -> false
+                    }
+                }
+
+                if (!hasGames) {
+                    if (event.key == Key.DirectionUp) {
+                        barFocus = true
+                        return@onPreviewKeyEvent true
+                    }
+                    return@onPreviewKeyEvent false
+                }
+
+                val group = currentGroup ?: return@onPreviewKeyEvent false
+                val collapsed = group.id in collapsedGroups
+                when (event.key) {
+                    Key.DirectionLeft -> { if (!collapsed) move(group, -1); true }
+                    Key.DirectionRight -> { if (!collapsed) move(group, 1); true }
+                    Key.DirectionUp -> {
+                        if (groupIndex == 0) barFocus = true else focusedGroupId = groups[groupIndex - 1].id
+                        true
+                    }
+                    Key.DirectionDown -> { focusedGroupId = groups[(groupIndex + 1).coerceAtMost(groups.lastIndex)].id; true }
+                    Key.ButtonL2 -> { if (!collapsed) jump(-1); true }
+                    Key.ButtonR2 -> { if (!collapsed) jump(1); true }
+                    Key.ButtonX -> { current?.let { editing = it }; true }
+                    Key.ButtonY -> { openConsoleMenu(group, collapsed); true }
+                    confirm, Key.DirectionCenter, Key.Enter, Key.NumPadEnter -> {
+                        // A on a collapsed console opens it; otherwise it launches the selected game.
+                        if (collapsed) onGroupCollapsed(group.id, false) else current?.let(onLaunch)
+                        true
+                    }
+                    else -> false
+                }
+            }
+            .focusable(),
+    ) {
+        Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()) {
+            // The top bar sits outside the scrolling list, so it always stays in place.
+            Row(
+                Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp, top = 8.dp, bottom = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                ViewMenuButton(
+                    view = view,
+                    focused = barFocus && menu == null,
+                    accent = accent,
+                    onClick = { if (menu != null) menu = null else openViewMenu() },
+                    modifier = Modifier.onGloballyPositioned { viewButtonAnchor = it.toAnchor() },
+                )
+                Box(Modifier.weight(1f).padding(start = 12.dp)) {
+                    if (showPills) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            if (showHints) {
+                                Hint(listOf("L1", "R1"), null)
+                                Spacer(Modifier.width(12.dp))
+                            }
+                            LazyRow(
+                                state = chipListState,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                items(pillIds, key = { it }) { id ->
+                                    FilterChip(
+                                        selected = activeFilter == id,
+                                        // Tapping the selected pill again shows everything.
+                                        onClick = { filter = if (activeFilter == id) null else id },
+                                        label = { Text(filterLabel(id, collections), maxLines = 1) },
+                                        leadingIcon = {
+                                            Icon(
+                                                if (id == FAVORITES_FILTER) Icons.Default.Star else Icons.AutoMirrored.Filled.List,
+                                                contentDescription = null,
+                                                modifier = Modifier.size(FilterChipDefaults.IconSize),
+                                            )
+                                        },
+                                        shape = CircleShape,
+                                        colors = FilterChipDefaults.filterChipColors(
+                                            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.75f),
+                                        ),
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+                if (scanning) {
+                    CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
+                    Spacer(Modifier.width(8.dp))
+                }
+                IconButton(onClick = onOpenApps) {
+                    Icon(AppsIcon, contentDescription = "Apps")
+                }
+                IconButton(onClick = onOpenSettings) {
+                    Icon(Icons.Default.Settings, contentDescription = "Settings")
+                }
+            }
+
+            Box(Modifier.weight(1f).fillMaxWidth()) {
+                when (view) {
+                    LibraryView.EMULATION -> when {
+                        games == null -> Unit
+                        groups.isEmpty() -> EmptyState(
+                            hasAccess = hasAccess,
+                            romRoots = romRoots,
+                            onRequestAccess = onRequestAccess,
+                            onPickFolder = onPickFolder,
+                            onOpenSettings = onOpenSettings,
+                        )
+                        else -> GroupList(
+                            groups = groups,
+                            focusedIndex = groupIndex,
+                            pagerFor = pagerFor,
+                            collapsedGroups = collapsedGroups,
+                            active = !barFocus,
+                            showTitles = showTitles,
+                            square = squareArt,
+                            accent = accent,
+                            onFocus = ::focusGroup,
+                            onSetCollapsed = { group, collapsed -> onGroupCollapsed(group.id, collapsed) },
+                            onSortClick = ::openSortMenu,
+                            onHeaderPlaced = { id, anchor -> headerAnchors[id] = anchor },
+                            onLaunch = onLaunch,
+                            onEdit = { editing = it },
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                    }
+                    LibraryView.RECOMPS -> ComingLater(
+                        title = "Recomps",
+                        body = "Recompiled ports of your games will show up here. This view comes in a later version.",
+                    )
+                    LibraryView.ANDROID -> ComingLater(
+                        title = "Android",
+                        body = "All your Android apps will show up here. This view comes in a later version. " +
+                            "Until then, your apps are on the Apps page.",
+                        button = "Open the Apps page",
+                        onClick = onOpenApps,
+                    )
+                }
+            }
+
+            if (showHints) HintBar(swapAB = swapAB, consoleMenu = hasGames)
+        }
+
+        jumpLabel?.let { label ->
+            Surface(
+                modifier = Modifier.align(Alignment.Center),
+                shape = MaterialTheme.shapes.extraLarge,
+                color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.92f),
+                contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                shadowElevation = 6.dp,
+            ) {
+                Text(
+                    label,
+                    style = MaterialTheme.typography.displayMedium,
+                    modifier = Modifier.padding(horizontal = 36.dp, vertical = 16.dp),
+                )
+            }
+        }
+
+        menu?.let { open ->
+            // A tap anywhere outside the menu closes it, and doesn't reach the games underneath.
+            Box(Modifier.fillMaxSize().pointerInput(Unit) { detectTapGestures { menu = null } })
+            PopupMenu(
+                entries = open.entries,
+                highlighted = menuIndex,
+                onPick = ::choose,
+                modifier = Modifier.anchoredTo(open.anchor),
+            )
+        }
+    }
+
+    editing?.let { game ->
+        EditGameDialog(
+            game = game,
+            artwork = artwork,
+            onSave = { onRename(game, it) },
+            onMoveToApps = if (game.kind != GameKind.ROM) ({ onMoveToApps(game) }) else null,
+            onUninstall = if (canUninstall(game)) ({ onUninstall(game) }) else null,
+            favorite = game.favorite,
+            onToggleFavorite = { onToggleFavorite(game) },
+            collections = collections,
+            openCollection = openCollection,
+            onRemoveFromOpenCollection = { openCollection?.let { onRemoveFromCollection(game, it) } },
+            onSetInCollection = { id, inCollection -> onSetInCollection(game, id, inCollection) },
+            onCreateCollection = { onCreateCollection(it, game) },
+            emulatorOptions = if (game.kind == GameKind.ROM) Platforms.byId(game.platformId)?.let { Emulators.candidates(it) } else null,
+            emulatorId = game.emulatorId,
+            installedEmulators = installedEmulators,
+            onSetEmulator = { onSetGameEmulator(game, it) },
+            onDismiss = { editing = null },
+        )
+    }
+}
+
+/**
+ * Places a pop-up menu under its control, or above it when there isn't room below, and keeps it
+ * inside the screen sideways.
+ */
+private fun Modifier.anchoredTo(anchor: MenuAnchor): Modifier = layout { measurable, constraints ->
+    val menu = measurable.measure(constraints.copy(minWidth = 0, minHeight = 0))
+    val gap = 6.dp.roundToPx()
+    layout(constraints.maxWidth, constraints.maxHeight) {
+        val x = anchor.x.coerceIn(0, (constraints.maxWidth - menu.width).coerceAtLeast(0))
+        val below = anchor.bottom + gap
+        val y = if (below + menu.height <= constraints.maxHeight) below
+        else (anchor.top - gap - menu.height).coerceAtLeast(0)
+        menu.place(x, y)
+    }
+}
+
+/** The button at the top left: a menu icon and the name of the view that is showing. */
+@Composable
+private fun ViewMenuButton(
+    view: LibraryView,
+    /** The D-pad is on it: drawn with an outline in the accent colour. */
+    focused: Boolean,
+    accent: Color,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Surface(
+        onClick = onClick,
+        modifier = modifier,
+        shape = CircleShape,
+        color = MaterialTheme.colorScheme.secondaryContainer,
+        contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+        border = if (focused) BorderStroke(3.dp, accent) else null,
+    ) {
+        Row(
+            Modifier.height(40.dp).padding(start = 12.dp, end = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(Icons.Default.Menu, contentDescription = "Choose a view")
+            Text(
+                view.label,
+                style = MaterialTheme.typography.titleSmall,
+                maxLines = 1,
+                modifier = Modifier.padding(start = 8.dp),
+            )
+            Icon(Icons.Default.ArrowDropDown, contentDescription = null)
+        }
+    }
+}
+
+/** A small menu drawn inside the screen. [highlighted] is the row the D-pad is on; checked rows get a tick. */
+@Composable
+private fun PopupMenu(
+    entries: List<MenuEntry>,
+    highlighted: Int,
+    onPick: (MenuEntry) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Surface(
+        modifier = modifier,
+        shape = MaterialTheme.shapes.large,
+        color = MaterialTheme.colorScheme.surfaceContainer,
+        tonalElevation = 3.dp,
+        shadowElevation = 8.dp,
+    ) {
+        // As wide as the longest row, so every row's highlight has the same width.
+        Column(Modifier.widthIn(min = 220.dp).width(IntrinsicSize.Max).padding(vertical = 8.dp)) {
+            entries.forEachIndexed { index, entry ->
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 8.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(if (index == highlighted) MaterialTheme.colorScheme.secondaryContainer else Color.Transparent)
+                        .clickable { onPick(entry) }
+                        .padding(horizontal = 12.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(entry.label, style = MaterialTheme.typography.bodyLarge, maxLines = 1, modifier = Modifier.weight(1f))
+                    // Room for the tick is kept on every row, so the menu doesn't change width.
+                    Box(Modifier.padding(start = 16.dp).size(24.dp)) {
+                        if (entry.checked) {
+                            Icon(Icons.Default.Check, contentDescription = "Selected", tint = MaterialTheme.colorScheme.primary)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** Placeholder for the views that aren't built yet. */
+@Composable
+private fun ComingLater(title: String, body: String, button: String? = null, onClick: () -> Unit = {}) {
+    Column(
+        Modifier.fillMaxSize().padding(32.dp),
+        verticalArrangement = Arrangement.Center,
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Text(title, style = MaterialTheme.typography.headlineSmall, textAlign = TextAlign.Center)
+        Text(
+            body,
+            style = MaterialTheme.typography.bodyLarge,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            textAlign = TextAlign.Center,
+            modifier = Modifier.padding(top = 12.dp),
+        )
+        if (button != null) {
+            Button(onClick = onClick, modifier = Modifier.padding(top = 24.dp)) { Text(button) }
+        }
+    }
+}
+
+/**
+ * The consoles one below the other, each with a header (name, sort order) and its games in a carousel.
+ * The console in focus is scrolled to the top, so the next one always peeks in from below.
+ */
+@Composable
+private fun GroupList(
+    groups: List<GameGroup>,
+    focusedIndex: Int,
+    pagerFor: (String) -> PagerState,
+    collapsedGroups: Set<String>,
+    /** False while the D-pad is on the menu button: then no console looks focused. */
+    active: Boolean,
+    showTitles: Boolean,
+    square: Boolean,
+    accent: Color,
+    onFocus: (GameGroup) -> Unit,
+    /** Collapses (true) or expands (false) a console. The header says which, from what it shows. */
+    onSetCollapsed: (GameGroup, Boolean) -> Unit,
+    onSortClick: (GameGroup, MenuAnchor) -> Unit,
+    /** Reports where each console's header is, so its menu can open there. */
+    onHeaderPlaced: (String, MenuAnchor) -> Unit,
+    onLaunch: (Game) -> Unit,
+    onEdit: (Game) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val listState = rememberLazyListState()
+
+    // Everything is measured here: maxWidth / maxHeight can't be read inside the nested lambdas below.
+    BoxWithConstraints(modifier) {
+        val margin = 16.dp
+        val headerHeight = 44.dp
+        val titleSpace = if (showTitles) 30.dp else 0.dp
+        val rowSpacing = 12.dp
+        // About 1.65 consoles fit on screen at a time.
+        val rowHeight = maxHeight / 1.65f
+        val coverHeight = (rowHeight - headerHeight - titleSpace - rowSpacing).coerceAtLeast(96.dp)
+        val coverWidth = if (square) coverHeight else coverHeight * (2f / 3f)
+        // The selected game is the first one on the left. The space after the last game lets even
+        // that one move all the way to the left.
+        val endPadding = (maxWidth - margin - coverWidth).coerceAtLeast(0.dp)
+
+        // A console that isn't fully on screen is scrolled to the top when it gets the focus.
+        LaunchedEffect(focusedIndex, groups.size) {
+            val info = listState.layoutInfo
+            val item = info.visibleItemsInfo.firstOrNull { it.index == focusedIndex }
+            val fullyShown = item != null && item.offset >= 0 &&
+                item.offset + item.size <= info.viewportEndOffset - info.afterContentPadding
+            if (!fullyShown) runCatching { listState.animateScrollToItem(focusedIndex) }
+        }
+
+        LazyColumn(
+            state = listState,
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(bottom = 8.dp),
+        ) {
+            itemsIndexed(groups, key = { _, group -> group.id }) { index, group ->
+                val focused = active && index == focusedIndex
+                val collapsed = group.id in collapsedGroups
+                Column(Modifier.fillMaxWidth().padding(bottom = rowSpacing)) {
+                    GroupHeader(
+                        group = group,
+                        collapsed = collapsed,
+                        focused = focused,
+                        accent = accent,
+                        onToggle = { onSetCollapsed(group, !collapsed) },
+                        onSortClick = { anchor -> onSortClick(group, anchor) },
+                        onPlaced = { anchor -> onHeaderPlaced(group.id, anchor) },
+                        // The chevron lines up with the first cover.
+                        modifier = Modifier.fillMaxWidth().height(headerHeight).padding(start = margin - 4.dp, end = margin),
+                    )
+                    AnimatedVisibility(visible = !collapsed) {
+                        GroupRow(
+                            games = group.games,
+                            pager = pagerFor(group.id),
+                            focused = focused,
+                            coverWidth = coverWidth,
+                            coverHeight = coverHeight,
+                            startPadding = margin,
+                            endPadding = endPadding,
+                            showTitles = showTitles,
+                            onFocus = { onFocus(group) },
+                            onLaunch = onLaunch,
+                            onEdit = onEdit,
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+/**
+ * A console's name with a chevron (tap to collapse or expand), the number of games while it is
+ * collapsed, and its sort order while it is open.
+ */
+@Composable
+private fun GroupHeader(
+    group: GameGroup,
+    collapsed: Boolean,
+    focused: Boolean,
+    accent: Color,
+    onToggle: () -> Unit,
+    onSortClick: (MenuAnchor) -> Unit,
+    onPlaced: (MenuAnchor) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    // A collapsed console has no carousel to show the focus, so its header shows it instead.
+    val highlighted = focused && collapsed
+    val textColor = if (focused) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant
+    // The whole line collapses or expands, not only the name, so it is easy to hit. The sort chip
+    // takes its own taps.
+    Row(
+        modifier.clip(RoundedCornerShape(12.dp)).clickable(onClick = onToggle),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Row(
+            Modifier
+                .onGloballyPositioned { onPlaced(it.toAnchor()) }
+                .clip(CircleShape)
+                .background(if (highlighted) MaterialTheme.colorScheme.secondaryContainer else Color.Transparent)
+                .border(2.dp, if (highlighted) accent else Color.Transparent, CircleShape)
+                .padding(start = 4.dp, end = 12.dp, top = 4.dp, bottom = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(
+                if (collapsed) Icons.AutoMirrored.Filled.KeyboardArrowRight else Icons.Default.KeyboardArrowDown,
+                contentDescription = if (collapsed) "Expand" else "Collapse",
+                tint = textColor,
+            )
+            Text(
+                group.title,
+                style = MaterialTheme.typography.titleMedium,
+                color = textColor,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.padding(start = 4.dp),
+            )
+            if (collapsed) {
+                Text(
+                    "${group.games.size}",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(start = 8.dp),
+                )
+            }
+        }
+        if (!collapsed) {
+            var anchor by remember { mutableStateOf(MenuAnchor(0, 0, 0)) }
+            SortChip(
+                order = group.sort,
+                onClick = { onSortClick(anchor) },
+                modifier = Modifier.padding(start = 8.dp).onGloballyPositioned { anchor = it.toAnchor() },
+            )
+        }
+    }
+}
+
+/** The console's sort order next to its name. Tapping it opens the list of orders. */
+@Composable
+private fun SortChip(order: SortOrder, onClick: () -> Unit, modifier: Modifier = Modifier) {
+    Surface(
+        onClick = onClick,
+        modifier = modifier,
+        shape = CircleShape,
+        color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.75f),
+        contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+    ) {
+        Row(
+            Modifier.height(30.dp).padding(start = 12.dp, end = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(order.label, style = MaterialTheme.typography.labelLarge, maxLines = 1)
+            Icon(Icons.Default.ArrowDropDown, contentDescription = "Change sort order", modifier = Modifier.size(20.dp))
+        }
+    }
+}
+
+/**
+ * One console's games as a carousel that starts at the left edge: the selected game is the first one
+ * shown, at full size, and the games after it are smaller and faded. A console without the focus steps
+ * back a little as a whole, so the one you are in stands out.
+ */
+@Composable
+private fun GroupRow(
+    games: List<Game>,
+    pager: PagerState,
+    focused: Boolean,
+    coverWidth: Dp,
+    coverHeight: Dp,
+    /** Space before the selected game. */
+    startPadding: Dp,
+    /** Space after the last game, so it can still reach the left edge. */
+    endPadding: Dp,
+    showTitles: Boolean,
+    onFocus: () -> Unit,
+    onLaunch: (Game) -> Unit,
+    onEdit: (Game) -> Unit,
+) {
+    val scope = rememberCoroutineScope()
+    // Read through a State so the pager always sees the current list.
+    val gamesState = rememberUpdatedState(games)
+    val rowScale by animateFloatAsState(if (focused) 1f else 0.9f, label = "rowScale")
+    val rowDim by animateFloatAsState(if (focused) 0f else 0.3f, label = "rowDim")
+
+    Column(Modifier.fillMaxWidth()) {
+        HorizontalPager(
+            state = pager,
+            modifier = Modifier.fillMaxWidth().height(coverHeight),
+            contentPadding = PaddingValues(start = startPadding, end = endPadding),
+            pageSize = PageSize.Fixed(coverWidth),
+            pageSpacing = 12.dp,
+            beyondViewportPageCount = 3,
+            key = { gamesState.value.getOrNull(it)?.id ?: it.toLong() },
+        ) { page ->
+            val game = gamesState.value.getOrNull(page) ?: return@HorizontalPager
+            // 0 for the selected cover, 1 for covers one page or more away.
+            val distance = {
+                ((pager.currentPage - page) + pager.currentPageOffsetFraction).absoluteValue.coerceIn(0f, 1f)
+            }
+            GameCard(
+                game = game,
+                dim = { maxOf(lerp(0f, 0.45f, distance()), rowDim) },
+                onClick = {
+                    // The selected cover of the console in focus launches. Anything else is selected first.
+                    if (focused && page == pager.currentPage) {
+                        onLaunch(game)
+                    } else {
+                        onFocus()
+                        if (page != pager.currentPage) scope.launch { pager.animateScrollToPage(page) }
+                    }
+                },
+                onLongClick = { onEdit(game) },
+                shape = RoundedCornerShape(20.dp),
+                modifier = Modifier
+                    .height(coverHeight)
+                    // Scale only. Changing alpha here would flatten the card into an offscreen layer
+                    // and clip its shadow at the edges.
+                    .graphicsLayer {
+                        val scale = lerp(1f, 0.84f, distance()) * rowScale
+                        scaleX = scale
+                        scaleY = scale
+                    },
+            )
+        }
+
+        if (showTitles) {
+            Text(
+                games.getOrNull(pager.currentPage)?.title.orEmpty(),
+                style = MaterialTheme.typography.titleSmall,
+                color = if (focused) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.fillMaxWidth().padding(start = startPadding, end = startPadding, top = 8.dp),
+            )
+        }
+    }
+}

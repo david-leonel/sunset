@@ -114,6 +114,27 @@ class Prefs(context: Context) {
         get() = sp.getBoolean("show_dock", true)
         set(value) = sp.edit().putBoolean("show_dock", value).apply()
 
+    /** Groups menu style: consoles folded down to their name, by platform id ("__apps" for the apps row). */
+    var collapsedGroups: Set<String>
+        get() = sp.getStringSet("groups_collapsed", emptySet())?.toSet() ?: emptySet()
+        set(value) = sp.edit().putStringSet("groups_collapsed", value).apply()
+
+    /** Groups menu style: the sort order picked for one console. Consoles without one use [sortOrder]. */
+    var groupSorts: Map<String, SortOrder>
+        get() = try {
+            val json = JSONObject(sp.getString("group_sorts", null) ?: "{}")
+            json.keys().asSequence()
+                .mapNotNull { key -> runCatching { key to SortOrder.valueOf(json.getString(key)) }.getOrNull() }
+                .toMap()
+        } catch (e: Exception) {
+            emptyMap()
+        }
+        set(value) {
+            val json = JSONObject()
+            value.forEach { (groupId, order) -> json.put(groupId, order.name) }
+            sp.edit().putString("group_sorts", json.toString()).apply()
+        }
+
     /** Ids of the apps in the dock, in order (tiles view only). */
     var dockIds: List<Long>
         get() = try {

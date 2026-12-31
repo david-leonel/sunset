@@ -134,6 +134,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _sortOrder = MutableStateFlow(prefs.sortOrder)
     val sortOrder: StateFlow<SortOrder> = _sortOrder.asStateFlow()
 
+    private val _collapsedGroups = MutableStateFlow(prefs.collapsedGroups)
+    val collapsedGroups: StateFlow<Set<String>> = _collapsedGroups.asStateFlow()
+
+    private val _groupSorts = MutableStateFlow(prefs.groupSorts)
+    val groupSorts: StateFlow<Map<String, SortOrder>> = _groupSorts.asStateFlow()
+
     private val _showHints = MutableStateFlow(prefs.showHints)
     val showHints: StateFlow<Boolean> = _showHints.asStateFlow()
 
@@ -663,6 +669,20 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _sortOrder.value = value
     }
 
+    /** Groups menu style: fold a console down to its name, or open it again. */
+    fun setGroupCollapsed(groupId: String, collapsed: Boolean) {
+        val ids = if (collapsed) _collapsedGroups.value + groupId else _collapsedGroups.value - groupId
+        prefs.collapsedGroups = ids
+        _collapsedGroups.value = ids
+    }
+
+    /** Groups menu style: the sort order of one console. */
+    fun setGroupSort(groupId: String, order: SortOrder) {
+        val sorts = _groupSorts.value + (groupId to order)
+        prefs.groupSorts = sorts
+        _groupSorts.value = sorts
+    }
+
     fun setShowHints(value: Boolean) {
         prefs.showHints = value
         _showHints.value = value
@@ -741,6 +761,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _backgroundPalette.value = prefs.backgroundPalette
         _animateBackground.value = prefs.animateBackground
         _sortOrder.value = prefs.sortOrder
+        _collapsedGroups.value = prefs.collapsedGroups
+        _groupSorts.value = prefs.groupSorts
         _showHints.value = prefs.showHints
         _artBlur.value = prefs.artBlur
         _artDim.value = prefs.artDim

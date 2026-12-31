@@ -41,6 +41,7 @@ import io.github.davidleonel.sunset.data.BackgroundStyle
 import io.github.davidleonel.sunset.data.Game
 import io.github.davidleonel.sunset.data.GameKind
 import io.github.davidleonel.sunset.data.HomeApp
+import io.github.davidleonel.sunset.data.MenuStyle
 import io.github.davidleonel.sunset.data.StorageAccess
 
 private enum class Screen { Games, Apps, Settings, Setup }
@@ -49,6 +50,8 @@ private enum class Screen { Games, Apps, Settings, Setup }
 fun SunsetRoot(vm: MainViewModel = viewModel()) {
     val context = LocalContext.current
     var screen by rememberSaveable { mutableStateOf(Screen.Games) }
+    // The view picked in the Groups menu style's top bar. Starts on Emulation every time the app starts.
+    var libraryView by rememberSaveable { mutableStateOf(LibraryView.EMULATION) }
     val snackbar = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
 
@@ -77,6 +80,8 @@ fun SunsetRoot(vm: MainViewModel = viewModel()) {
     val artBlur by vm.artBlur.collectAsStateWithLifecycle()
     val artDim by vm.artDim.collectAsStateWithLifecycle()
     val collections by vm.collections.collectAsStateWithLifecycle()
+    val collapsedGroups by vm.collapsedGroups.collectAsStateWithLifecycle()
+    val groupSorts by vm.groupSorts.collectAsStateWithLifecycle()
 
     // The image behind the games: the one in focus (reported by the games view), or the first one
     // there is, so the Apps page and the previews in Settings and Setup have something to show.
@@ -207,7 +212,42 @@ fun SunsetRoot(vm: MainViewModel = viewModel()) {
             }
             Crossfade(targetState = visible, label = "screen") { current ->
                 when (current) {
-                    Screen.Games -> GamesScreen(
+                    Screen.Games -> if (menuStyle == MenuStyle.GROUPS) GroupsScreen(
+                        games = inGames,
+                        view = libraryView,
+                        onViewChange = { libraryView = it },
+                        hasAccess = hasAccess,
+                        romRoots = romRoots,
+                        scanning = scanning || artworkStatus != null,
+                        swapAB = swapAB,
+                        showTitles = showTitles,
+                        squareArt = squareArt,
+                        accent = accent,
+                        sortOrder = sortOrder,
+                        groupSorts = groupSorts,
+                        onGroupSort = vm::setGroupSort,
+                        collapsedGroups = collapsedGroups,
+                        onGroupCollapsed = vm::setGroupCollapsed,
+                        showHints = showHints,
+                        installedEmulators = installed,
+                        onToggleFavorite = vm::toggleFavorite,
+                        collections = collections,
+                        onSetInCollection = vm::setInCollection,
+                        onCreateCollection = { name, game -> vm.createCollection(name, game) },
+                        onRemoveFromCollection = vm::removeFromCollection,
+                        onSetGameEmulator = vm::setGameEmulator,
+                        onFocusedArtwork = { focusedArtwork = it },
+                        canUninstall = vm::canUninstall,
+                        onUninstall = vm::uninstall,
+                        onLaunch = { launchWithAnimation(it) },
+                        onRename = vm::rename,
+                        onMoveToApps = vm::moveToApps,
+                        artwork = artworkActions,
+                        onOpenApps = { screen = Screen.Apps },
+                        onOpenSettings = { screen = Screen.Settings },
+                        onRequestAccess = requestAccess,
+                        onPickFolder = pickFolder,
+                    ) else GamesScreen(
                         games = inGames,
                         hasAccess = hasAccess,
                         romRoots = romRoots,

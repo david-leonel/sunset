@@ -68,6 +68,7 @@ app/src/main/kotlin/io/github/davidleonel/sunset/
     SunsetRoot.kt          Screen switcher, collects all state, launch animation, cold-start curtain
     GamesScreen.kt         Main view: platform pills, carousel, gamepad handling, hint bar, edit dialog wiring
     TilesView.kt           Tile-row layout
+    GroupsScreen.kt        Groups menu style: sticky top bar with the view menu, one row per console
     Dock.kt                Bottom dock (up to 8 apps + Apps + Settings), its dialogs
     AppsScreen.kt          Grid of apps and shortcuts
     EditGameDialog.kt      Rename, favorite, collections, per-game emulator, artwork, move/uninstall
@@ -190,9 +191,15 @@ frontends also rely on.
   about 50).
 - Back never closes the app (it is a home screen); it returns to the games view.
 - **Games view:** platform pills (All, Favorites, each collection with games in the view, each detected system, Apps),
-  sort order (recent, A-Z, added), and one of two layouts:
+  sort order (recent, A-Z, added), and one of three layouts:
   - *Carousel:* `HorizontalPager`; cards scale and dim with distance from the center.
   - *Tiles:* `LazyRow` of equal tiles with an outline on the selection, plus the dock.
+  - *Groups:* its own screen (`GroupsScreen`). A `LazyColumn` with one carousel-style `HorizontalPager` per console
+    (left-aligned, the selected game first) under a top bar that doesn't scroll. The pager states are held by the
+    screen, so the D-pad drives the console in focus and every console keeps its place. Each console's header collapses
+    it and holds its own sort order; both are saved in `Prefs` (`collapsedGroups`, `groupSorts`). Menus (views, sort
+    order, Y's console menu) are drawn inside the screen by one `PopupMenu`. The bar has a view menu (Emulation, Recomps, Android; the view is kept in `SunsetRoot`, not saved)
+    and only the Favorites and collection pills.
 - **Edit dialog:** rename, favorite, collections (tick boxes plus "New collection"), per-game emulator, find artwork
   online / pick local image / remove, move back to Apps, uninstall. While a collection's pill is selected, the dialog
   offers "Remove from <collection>" and leaves that collection out of the tick-box list.
@@ -204,7 +211,9 @@ frontends also rely on.
 
 - The games view is one focusable `Box` that handles keys in `onPreviewKeyEvent`: D-pad, A (or B when swapped) to
   launch, X/Y to edit, L1/R1 to change platform, L2/R2 to jump a letter (A-Z sort) or ten games, Start/Menu for
-  Settings, Select for Apps, Down/Up between tiles and dock.
+  Settings, Select for Apps, Down/Up between tiles and dock. `GroupsScreen` works the same way, with Up/Down
+  between consoles and Up from the first console onto the view menu button. Its menu is drawn inside the screen
+  rather than as a popup, so the same handler (and the A/B swap) drives it.
 - Everywhere else, `MainActivity` turns the confirm button into `DPAD_CENTER` (so Compose clicks the focused item) and
   the back button into a system back press.
 

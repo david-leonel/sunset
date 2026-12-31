@@ -93,14 +93,14 @@ import kotlinx.coroutines.launch
 private const val ANDROID_FILTER = "__android"
 
 /** Filter id for the "Favorites" pill. */
-private const val FAVORITES_FILTER = "__favorites"
+internal const val FAVORITES_FILTER = "__favorites"
 
 /** Filter ids for collection pills: this prefix plus the collection id. */
-private const val COLLECTION_FILTER_PREFIX = "__collection:"
+internal const val COLLECTION_FILTER_PREFIX = "__collection:"
 
-private fun collectionFilter(id: Long): String = "$COLLECTION_FILTER_PREFIX$id"
+internal fun collectionFilter(id: Long): String = "$COLLECTION_FILTER_PREFIX$id"
 
-private fun filterLabel(id: String?, collections: List<CollectionInfo>): String = when {
+internal fun filterLabel(id: String?, collections: List<CollectionInfo>): String = when {
     id == ANDROID_FILTER -> "Apps"
     id == FAVORITES_FILTER -> "Favorites"
     id != null && id.startsWith(COLLECTION_FILTER_PREFIX) ->
@@ -109,8 +109,37 @@ private fun filterLabel(id: String?, collections: List<CollectionInfo>): String 
 }
 
 /** The letter a title is filed under for the L2 / R2 jump ('#' for digits and symbols). */
-private fun letterOf(game: Game): Char =
+internal fun letterOf(game: Game): Char =
     game.title.trim().firstOrNull()?.takeIf { it.isLetter() }?.uppercaseChar() ?: '#'
+
+/** The games in the chosen sort order. */
+internal fun List<Game>.sortedFor(order: SortOrder): List<Game> = when (order) {
+    SortOrder.RECENT -> sortedWith(compareByDescending<Game> { it.lastPlayed }.thenBy { it.title.lowercase() })
+    SortOrder.ALPHABETICAL -> sortedBy { it.title.lowercase() }
+    SortOrder.ADDED -> sortedWith(compareByDescending<Game> { it.addedAt }.thenBy { it.title.lowercase() })
+}
+
+/**
+ * L2 / R2 in A-Z order: the first game of the next letter ([direction] > 0), or the first game of the
+ * current letter, and from there the first game of the previous letter ([direction] < 0).
+ */
+internal fun letterJumpTarget(games: List<Game>, current: Int, direction: Int): Int {
+    val letter = letterOf(games[current])
+    return if (direction > 0) {
+        var i = current
+        while (i < games.lastIndex && letterOf(games[i]) == letter) i++
+        i
+    } else {
+        var start = current
+        while (start > 0 && letterOf(games[start - 1]) == letter) start--
+        if (start == current && start > 0) {
+            val previous = letterOf(games[start - 1])
+            start = current - 1
+            while (start > 0 && letterOf(games[start - 1]) == previous) start--
+        }
+        start
+    }
+}
 
 /** The small grey line under a title: the system for ROMs, "Android app" / "Shortcut" otherwise. */
 internal fun Game.subtitle(): String = Platforms.byId(platformId)?.name ?: when (kind) {
@@ -209,11 +238,7 @@ fun GamesScreen(
             }
             else -> all.filter { it.platformId == activeFilter }
         }
-        when (sortOrder) {
-            SortOrder.RECENT -> filtered.sortedWith(compareByDescending<Game> { it.lastPlayed }.thenBy { it.title.lowercase() })
-            SortOrder.ALPHABETICAL -> filtered.sortedBy { it.title.lowercase() }
-            SortOrder.ADDED -> filtered.sortedWith(compareByDescending<Game> { it.addedAt }.thenBy { it.title.lowercase() })
-        }
+        filtered.sortedFor(sortOrder)
     }
 
     // The list is read through a State so the pager always sees its current size, and the pager
@@ -276,21 +301,7 @@ fun GamesScreen(
         val current = (if (tilesMode) selectedIndex else pagerState.targetPage).coerceIn(0, shown.lastIndex)
         val alphabetical = sortOrder == SortOrder.ALPHABETICAL
         val target = if (alphabetical) {
-            val letter = letterOf(shown[current])
-            if (direction > 0) {
-                var i = current
-                while (i < shown.lastIndex && letterOf(shown[i]) == letter) i++
-                i
-            } else {
-                var start = current
-                while (start > 0 && letterOf(shown[start - 1]) == letter) start--
-                if (start == current && start > 0) {
-                    val previous = letterOf(shown[start - 1])
-                    start = current - 1
-                    while (start > 0 && letterOf(shown[start - 1]) == previous) start--
-                }
-                start
-            }
+            letterJumpTarget(shown, current, direction)
         } else {
             (current + direction * 10).coerceIn(0, shown.lastIndex)
         }
@@ -737,7 +748,7 @@ private data class EmptyContent(
 )
 
 @Composable
-private fun EmptyState(
+internal fun EmptyState(
     hasAccess: Boolean,
     romRoots: List<RomRoot>,
     onRequestAccess: () -> Unit,
@@ -786,7 +797,12 @@ private fun EmptyState(
  * The confirm button shows as B when A and B are swapped.
  */
 @Composable
-internal fun HintBar(swapAB: Boolean, modifier: Modifier = Modifier) {
+internal fun HintBar(
+    swapAB: Boolean,
+    modifier: Modifier = Modifier,
+    /** Groups menu style: Y opens the console's menu (collapse, sort order). */
+    consoleMenu: Boolean = false,
+) {
     Row(
         modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -795,6 +811,7 @@ internal fun HintBar(swapAB: Boolean, modifier: Modifier = Modifier) {
         Row(horizontalArrangement = Arrangement.spacedBy(18.dp), verticalAlignment = Alignment.CenterVertically) {
             Hint(listOf(if (swapAB) "B" else "A"), "Launch")
             Hint(listOf("X"), "Edit")
+            if (consoleMenu) Hint(listOf("Y"), "Collapse / sort")
         }
         Spacer(Modifier.weight(1f))
         Row(horizontalArrangement = Arrangement.spacedBy(18.dp), verticalAlignment = Alignment.CenterVertically) {
