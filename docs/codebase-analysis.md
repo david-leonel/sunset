@@ -54,8 +54,10 @@ app/src/main/kotlin/io/github/davidleonel/sunset/
     Emulators.kt           20 emulator definitions: package, activity, action, data/extras templates
     EmulatorLauncher.kt    Fills the templates and builds the launch Intent
     RomScanner.kt          Walks platform folders, cleans file names into titles
+    PeanutsNative.kt       Finds Peanuts Native's .nutshell entries (its games, shown under Recomps)
+    Recompa.kt             Tells which installed apps are Recompa's ports (installer + its catalog, cached daily)
     LibraryRepository.kt   Diffs scan results against the database
-    AppSync.kt             Keeps installed apps / shortcuts in step with the database
+    AppSync.kt             Keeps installed apps / shortcuts in step with the database; Recompa's ports go to the games view
     SteamGridDb.kt         Minimal SteamGridDB API v2 client
     ArtworkRepository.kt   Automatic and manual cover / hero image download and storage
     Backup.kt              ZIP backup (backup.json + artwork files) and restore

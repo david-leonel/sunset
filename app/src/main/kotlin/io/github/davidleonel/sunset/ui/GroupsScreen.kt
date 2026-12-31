@@ -104,7 +104,7 @@ import kotlinx.coroutines.launch
 enum class LibraryView(val label: String) {
     /** ROMs, plus apps moved into the games view: one row per console. */
     EMULATION("Emulation"),
-    /** Recompiled ports of console games. Not built yet. */
+    /** Games that run natively instead of in an emulator (for now, those built by Peanuts Native). */
     RECOMPS("Recomps"),
     /** Every Android app. Not built yet. */
     ANDROID("Android"),
@@ -112,6 +112,16 @@ enum class LibraryView(val label: String) {
 
 /** Group id for the apps and shortcuts moved into the games view. Platform ids never start with underscores. */
 private const val APPS_GROUP = "__apps"
+
+/** A game that runs natively (a recomp) rather than in an emulator: a Peanuts / Banana Native game or a Recompa port. */
+private fun Game.isRecomp(): Boolean = Platforms.byId(platformId)?.recomp == true
+
+/** The part of the games view that [view] shows: recomps under Recomps, everything else under Emulation. */
+private fun List<Game>.inView(view: LibraryView): List<Game> = when (view) {
+    LibraryView.EMULATION -> filter { !it.isRecomp() }
+    LibraryView.RECOMPS -> filter { it.isRecomp() }
+    LibraryView.ANDROID -> emptyList()
+}
 
 /** One row of the Emulation view: a console, the order its games are in, and those games (filtered and sorted). */
 private data class GameGroup(val id: String, val title: String, val sort: SortOrder, val games: List<Game>)
@@ -125,12 +135,12 @@ private fun groupGames(games: List<Game>, defaultSort: SortOrder, groupSorts: Ma
         val sort = groupSorts[id] ?: defaultSort
         return GameGroup(id, title, sort, list.sortedFor(sort))
     }
-    val consoles = games
-        .filter { it.kind == GameKind.ROM }
+    // ROMs, and apps that belong to a system (Recompa's ports), each in their system's row.
+    val (withSystem, apps) = games.partition { it.kind == GameKind.ROM || it.platformId != null }
+    val consoles = withSystem
         .groupBy { it.platformId.orEmpty() }
         .map { (id, list) -> group(id, Platforms.byId(id)?.name ?: id.ifEmpty { "Other" }, list) }
         .sortedBy { it.title.lowercase() }
-    val apps = games.filter { it.kind != GameKind.ROM }
     return if (apps.isEmpty()) consoles else consoles + group(APPS_GROUP, "Apps", apps)
 }
 
@@ -152,8 +162,9 @@ private class OpenMenu(val entries: List<MenuEntry>, val anchor: MenuAnchor)
 
 /**
  * The Groups menu style. The top bar never scrolls away: the view menu (Emulation, Recomps, Android),
- * then the Favorites and collection pills, then Apps and Settings. Under it, the Emulation view
- * stacks one carousel per console. Each console can be collapsed to its name and has its own sort order.
+ * then the Favorites and collection pills, then Apps and Settings. Under it, the Emulation and Recomps
+ * views stack one carousel per console (or per recomp app, such as Peanuts Native). Each row can be
+ * collapsed to its name and has its own sort order.
  *
  * Gamepad: D-pad up / down moves between consoles and left / right through a console's games. Up from
  * the first console reaches the view menu button, and A opens the menu. Y opens the console's menu
@@ -202,6 +213,8 @@ fun GroupsScreen(
     onOpenSettings: () -> Unit,
     onRequestAccess: () -> Unit,
     onPickFolder: () -> Unit,
+    /** Looks through the ROM folders again (offered while Recomps is empty). */
+    onRescan: () -> Unit,
 ) {
     val focus = remember { FocusRequester() }
     val scope = rememberCoroutineScope()
@@ -223,28 +236,30 @@ fun GroupsScreen(
     val headerAnchors = remember { mutableMapOf<String, MenuAnchor>() }
 
     val all = games.orEmpty()
-    // Favorites first (while something is a favorite), then each collection that has games here.
-    val pillIds = remember(all, collections) {
-        val inView = all.map { it.id }.toSet()
-        val favorites = if (all.any { it.favorite }) listOf(FAVORITES_FILTER) else emptyList()
+    // Only the games of the view that is showing: Emulation and Recomps each have their own rows and pills.
+    val viewGames = remember(all, view) { all.inView(view) }
+    // Favorites first (while something here is a favorite), then each collection that has games here.
+    val pillIds = remember(viewGames, collections) {
+        val inView = viewGames.map { it.id }.toSet()
+        val favorites = if (viewGames.any { it.favorite }) listOf(FAVORITES_FILTER) else emptyList()
         favorites + collections.filter { c -> c.gameIds.any { it in inView } }.map { collectionFilter(it.id) }
     }
-    val showPills = view == LibraryView.EMULATION && pillIds.isNotEmpty()
+    val showPills = pillIds.isNotEmpty()
     val activeFilter = filter?.takeIf { it in pillIds }
     val openCollection = collections.firstOrNull { collectionFilter(it.id) == activeFilter }
 
-    val groups = remember(all, activeFilter, sortOrder, groupSorts, collections) {
+    val groups = remember(viewGames, activeFilter, sortOrder, groupSorts, collections) {
         val filtered = when {
-            activeFilter == null -> all
-            activeFilter == FAVORITES_FILTER -> all.filter { it.favorite }
+            activeFilter == null -> viewGames
+            activeFilter == FAVORITES_FILTER -> viewGames.filter { it.favorite }
             else -> {
                 val ids = collections.firstOrNull { collectionFilter(it.id) == activeFilter }?.gameIds.orEmpty()
-                all.filter { it.id in ids }
+                viewGames.filter { it.id in ids }
             }
         }
         groupGames(filtered, sortOrder, groupSorts)
     }
-    val hasGames = view == LibraryView.EMULATION && groups.isNotEmpty()
+    val hasGames = groups.isNotEmpty()
     val groupIndex = groups.indexOfFirst { it.id == focusedGroupId }.coerceAtLeast(0)
     val currentGroup = groups.getOrNull(groupIndex)
 
@@ -287,7 +302,7 @@ fun GroupsScreen(
     // The blurred artwork background follows the selected game.
     val focusedArt = current?.let { it.heroUri ?: it.artworkUri }
     LaunchedEffect(focusedArt, view) {
-        if (view == LibraryView.EMULATION && focusedArt != null) onFocusedArtwork(focusedArt)
+        if (focusedArt != null) onFocusedArtwork(focusedArt)
     }
 
     // B / back: close a menu first, then step from the menu button back down to the games.
@@ -329,8 +344,8 @@ fun GroupsScreen(
 
     fun pick(choice: LibraryView) {
         onViewChange(choice)
-        // The other views have nothing to move through yet, so the D-pad stays on the menu button.
-        barFocus = choice != LibraryView.EMULATION
+        // The Android view has nothing to move through yet, so the D-pad stays on the menu button.
+        barFocus = choice == LibraryView.ANDROID
     }
 
     fun openViewMenu() = showMenu(
@@ -516,17 +531,32 @@ fun GroupsScreen(
             }
 
             Box(Modifier.weight(1f).fillMaxWidth()) {
-                when (view) {
-                    LibraryView.EMULATION -> when {
-                        games == null -> Unit
-                        groups.isEmpty() -> EmptyState(
-                            hasAccess = hasAccess,
-                            romRoots = romRoots,
-                            onRequestAccess = onRequestAccess,
-                            onPickFolder = onPickFolder,
-                            onOpenSettings = onOpenSettings,
-                        )
-                        else -> GroupList(
+                when {
+                    view == LibraryView.ANDROID -> ComingLater(
+                        title = "Android",
+                        body = "All your Android apps will show up here. This view comes in a later version. " +
+                            "Until then, your apps are on the Apps page.",
+                        button = "Open the Apps page",
+                        onClick = onOpenApps,
+                    )
+                    games == null -> Unit
+                    // Recomps are found in the ROM folders too, so without those there is nothing to look in.
+                    groups.isEmpty() && (view == LibraryView.EMULATION || !hasAccess || romRoots.isEmpty()) -> EmptyState(
+                        hasAccess = hasAccess,
+                        romRoots = romRoots,
+                        onRequestAccess = onRequestAccess,
+                        onPickFolder = onPickFolder,
+                        onOpenSettings = onOpenSettings,
+                    )
+                    groups.isEmpty() -> ComingLater(
+                        title = "No recomps yet",
+                        body = "Ports you install with Recompa show up here by themselves. For Peanuts Native, open its " +
+                            "Settings › Library › Add folder › Frontend and pick ${romRoots.first().path}/peanutsnative. " +
+                            "For Banana Native, put your .nup files in ${romRoots.first().path}/banananative.",
+                        button = "Look for games again",
+                        onClick = onRescan,
+                    )
+                    else -> GroupList(
                             groups = groups,
                             focusedIndex = groupIndex,
                             pagerFor = pagerFor,
@@ -543,18 +573,6 @@ fun GroupsScreen(
                             onEdit = { editing = it },
                             modifier = Modifier.fillMaxSize(),
                         )
-                    }
-                    LibraryView.RECOMPS -> ComingLater(
-                        title = "Recomps",
-                        body = "Recompiled ports of your games will show up here. This view comes in a later version.",
-                    )
-                    LibraryView.ANDROID -> ComingLater(
-                        title = "Android",
-                        body = "All your Android apps will show up here. This view comes in a later version. " +
-                            "Until then, your apps are on the Apps page.",
-                        button = "Open the Apps page",
-                        onClick = onOpenApps,
-                    )
                 }
             }
 

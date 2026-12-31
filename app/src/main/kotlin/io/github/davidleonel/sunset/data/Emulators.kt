@@ -191,6 +191,24 @@ object Emulators {
             action = Intent.ACTION_VIEW,
             data = "{uri}",
         ),
+        // Peanuts Native and Banana Native share a launch alias for frontends, "<application id>.Launch".
+        // It has no intent filters on purpose and takes the game file's path in the extra "game"; a game
+        // that needs something first (a build, a key) opens the app on that game instead.
+        // Peanuts Native: peanuts-docs/players/LAUNCHERS.md. Banana Native: android/FRONTENDS.md.
+        Emulator(
+            id = "peanutsnative",
+            name = "Peanuts Native",
+            packageName = "dev.nxnative.android.peanuts",
+            activity = "dev.nxnative.android.peanuts.Launch",
+            extras = listOf("game" to "{path}"),
+        ),
+        Emulator(
+            id = "banananative",
+            name = "Banana Native",
+            packageName = "dev.bananative.android",
+            activity = "dev.bananative.android.Launch",
+            extras = listOf("game" to "{path}"),
+        ),
         Emulator(
             id = "mupen64plusfz",
             name = "Mupen64Plus FZ",

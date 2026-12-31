@@ -13,6 +13,7 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import io.github.davidleonel.sunset.data.AppInfo
 import io.github.davidleonel.sunset.data.AppSync
+import io.github.davidleonel.sunset.data.Recompa
 import io.github.davidleonel.sunset.data.Backup
 import io.github.davidleonel.sunset.data.DebugLog
 import io.github.davidleonel.sunset.data.SortOrder
@@ -53,8 +54,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val dao = app.database.gameDao()
     private val collectionDao = app.database.collectionDao()
     private val library = LibraryRepository(dao)
-    private val appSync = AppSync(app, dao)
-    private val artwork = ArtworkRepository(app, dao, prefs)
+    private val recompa = Recompa(app)
+    private val appSync = AppSync(app, dao, recompa)
+    private val artwork = ArtworkRepository(app, dao, prefs, recompa)
     private val backup = Backup(app, app.database, prefs)
 
     /** null while the database is still loading. */
@@ -270,7 +272,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             ?.takeIf { it.id in _installed.value && it in Emulators.candidates(platform) }
         val emulator = gameEmulator ?: Emulators.resolve(platform, _choices.value, _installed.value)
         if (emulator == null) {
-            say("No emulator installed for ${platform.name}")
+            // A recomp's "platform" is the app that plays it, so name that app.
+            say(if (platform.recomp) "${platform.name} isn't installed" else "No emulator installed for ${platform.name}")
             return
         }
         // The ROM folder this game lives in (the most specific one if folders are nested).
@@ -298,8 +301,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             try {
                 appSync.sync()
+                // Recompa's catalog tells which of its apps are game ports. With a new catalog, the
+                // apps are looked at again, and the ports get their covers from it.
+                if (recompa.refreshIfStale()) appSync.sync()
+                artwork.applyCatalogCovers()
             } catch (e: Exception) {
                 // The app list is refreshed again the next time the app comes back to the foreground.
+                DebugLog.add("App sync: ${e.message}")
             }
         }
     }

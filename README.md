@@ -60,6 +60,31 @@ You can add several ROM folders, for example one on internal storage and one on 
 
 PS Vita games are small `.psvita` text files whose first line is the title id (for example `PCSE00120`), as in ES-DE.
 
+## Recomps (Peanuts Native, Banana Native, Recompa)
+
+Games that run natively instead of in an emulator are listed in the Groups menu style's **Recomps** view, one row per
+app. In the other menu styles each app is a system of its own ("Peanuts Native", "Banana Native", "Recompa").
+
+**[Peanuts Native](https://github.com/igawa6/peanuts-native)** builds Switch games you own into native code and plays
+them in its own app. Sunset lists every game it has finished building. Set it up once:
+
+1. In Peanuts Native: `Settings > Library > Add folder > Frontend`, and pick a folder inside your ROM folder, for
+   example `ROMs/peanutsnative` (any name works, `ROMs/switch` too).
+2. Peanuts Native then keeps one small `<game name> [<title ID>].nutshell` file there per built game. Sunset finds
+   them on its next scan, and pressing A hands the file back to Peanuts Native, which starts the game (or opens itself
+   on that game if it needs something first, such as a rebuild after an update).
+
+**Banana Native** (`moceure/BananaNative`, the Switch 2 app Peanuts Native was forked from) has no such list. Frontends
+list its games by their `.nup` files, so put those in `ROMs/banananative`, as its own instructions for ES-DE do.
+Pressing A hands the file to Banana Native: a game whose build is ready starts at once, any other opens Banana Native
+on that game.
+
+**[Recompa](https://recompa.app)** installs native ports from their authors' GitHub as ordinary Android apps. Sunset
+lists every app that Recompa installed and that Recompa's catalog lists as a port, with the catalog's name and cover
+(no SteamGridDB key needed). Nothing to set up. Emulators and tools Recompa installs (Winlator, NetherSX2, ...) stay on
+the Apps page, and so do ports you installed some other way. To fetch this, Sunset downloads Recompa's public catalog
+(about 2 MB) at most once a day, and only while Recompa is installed.
+
 ## Controls
 
 | Input | Action |

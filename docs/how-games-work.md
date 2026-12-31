@@ -115,6 +115,40 @@ to different systems:
 Each game is saved with that system's id (`platformId`, for example `gba`). The grey line on a tile ("Game Boy
 Advance") is that system's name.
 
+**One exception: Peanuts Native.** Its games aren't files you put somewhere. Peanuts Native keeps its library to
+itself, but can keep one entry file per game that is ready to play in a folder you pick (its `Settings > Library >
+Add folder > Frontend`), which is how frontends list its games. `data/PeanutsNative.kt` looks for those entries in each
+ROM folder and in every folder one level down, whatever the folder is called:
+
+- An entry is named `<game name> [<title ID>].nutshell` and holds two lines, `Peanuts Native <app id>` and the title
+  ID. Only files whose first line starts that way count, so a stray `.nutshell` file isn't listed.
+- Entries become games of the "Peanuts Native" system (`platformId` `peanuts`), marked as a recomp in
+  `data/Platforms.kt`. The Groups menu style shows recomps under Recomps instead of Emulation.
+- Launching hands the entry's path to Peanuts Native's launch alias for frontends
+  (`dev.nxnative.android.peanuts/.Launch`, extra `game`), as in its own ES-DE and Daijisho instructions.
+- Peanuts Native adds an entry when a build finishes and removes it when the game leaves its library, so the next
+  scan adds or removes the game in Sunset too.
+
+The format and the launch are documented in Peanuts Native's `peanuts-docs/players/LAUNCHERS.md`.
+
+**Banana Native** (Switch 2, the app Peanuts Native was forked from) has no entry files: frontends list its `.nup` game
+files, so it is an ordinary system with the folder `banananative` and the extension `.nup`. Launching uses the same
+alias as Peanuts Native (`dev.bananative.android/.Launch`, extra `game`). It starts a game whose build is ready and
+opens Banana Native on any other. Its contract is in its `android/FRONTENDS.md`; the original repository
+(`moceure/BananaNative`) is gone, copies such as `Raphix91/BananaNative` keep it.
+
+**Recompa** ports aren't files at all: Recompa installs each port as its own Android app. They are found among the
+installed apps (`data/AppSync.kt`, `data/Recompa.kt`):
+
+- An app counts when Android recorded Recompa (`io.github.kalasyan.recompa`) as its installer and Recompa's catalog
+  (`https://recompa.app/index.json`) lists its package as a port. Emulators and tools that Recompa also installs aren't
+  ports in the catalog, so they stay on the Apps page.
+- Such an app is saved with `platformId` `recompa` and goes to the games view, titled with the catalog's name. It
+  launches like any app, and its cover is the catalog's (`ArtworkRepository.applyCatalogCovers`).
+- The catalog is downloaded only while Recompa is installed, at most once a day (with its ETag, so an unchanged one
+  isn't downloaded again). It is read as a stream and only package, name and cover are kept, in
+  `files/recompa-catalog.json`.
+
 ---
 
 ## 4. From the database to the tiles
@@ -150,7 +184,9 @@ flowchart TD
   name (tap the header, or Y) and has its own sort order (the chip next to its name, or Y); consoles you haven't
   changed use `Settings > Sort order`. Both are saved (`groups_collapsed` and `group_sorts` in `data/Prefs.kt`).
   Its top bar stays in place and starts with a view menu
-  (Emulation, Recomps, Android; only Emulation is built so far), followed by the Favorites and collection pills.
+  (Emulation, Recomps, Android; Android isn't built yet), followed by the Favorites and collection pills of that view.
+  Recomps shows Peanuts Native's and Banana Native's games and Recompa's ports (section 3), one row per app, with the
+  same rows, collapsing and sorting.
   There are no platform pills, because every console already has its own row.
 - **Covers** come from SteamGridDB once you enter an API key in `Settings > Artwork`. Sunset searches by title, saves
   the image on the device (`data/ArtworkRepository.kt`) and keeps it in memory (`ui/CoverImage.kt`), so covers work
@@ -239,6 +275,8 @@ the details go to `Settings > About > Copy debug info`.
 |---|---|
 | Systems, folder names, extensions, preference lists | `data/Platforms.kt` |
 | Scanning folders and cleaning titles | `data/RomScanner.kt` |
+| Finding Peanuts Native's games | `data/PeanutsNative.kt` |
+| Finding Recompa's ports among the installed apps | `data/Recompa.kt`, `data/AppSync.kt` |
 | Comparing scans with the database | `data/LibraryRepository.kt` |
 | The games table | `data/Game.kt`, `data/GameDao.kt` |
 | Filtering, pills and sorting | `ui/GamesScreen.kt` |

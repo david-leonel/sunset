@@ -247,6 +247,7 @@ fun SunsetRoot(vm: MainViewModel = viewModel()) {
                         onOpenSettings = { screen = Screen.Settings },
                         onRequestAccess = requestAccess,
                         onPickFolder = pickFolder,
+                        onRescan = { vm.rescan(userInitiated = true) },
                     ) else GamesScreen(
                         games = inGames,
                         hasAccess = hasAccess,

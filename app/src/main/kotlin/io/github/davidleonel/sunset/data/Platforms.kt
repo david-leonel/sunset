@@ -4,6 +4,8 @@ package io.github.davidleonel.sunset.data
  * A game system. [folders] are the folder names (lowercase) that are recognised inside the ROM
  * folder, following the naming used by ES-DE / Daijishō ("psx", "gc", "snes", ...).
  * [emulators] is the preference order of emulator ids (see [Emulators]).
+ * [recomp] marks games that run natively instead of in an emulator (the Groups menu style lists
+ * them under Recomps instead of Emulation).
  */
 data class Platform(
     val id: String,
@@ -12,6 +14,7 @@ data class Platform(
     val extensions: Set<String>,
     val emulators: List<String>,
     val retroArchCore: String? = null,
+    val recomp: Boolean = false,
 )
 
 object Platforms {
@@ -44,6 +47,19 @@ object Platforms {
         Platform("xbox", "Xbox", listOf("xbox"), setOf("iso", "xiso"), listOf("hakux")),
         Platform("xbox360", "Xbox 360", listOf("xbox360"), setOf("iso", "zar", "xex"), listOf("xendroidplus", "xendroid")),
         Platform("atari2600", "Atari 2600", listOf("atari2600"), setOf("a26", "bin") + ZIP, RA, "stella_libretro_android.so"),
+        // Switch games built by Peanuts Native. They have no folder of their own: RomScanner finds the
+        // app's ".nutshell" entries wherever they are (see PeanutsNative).
+        Platform(
+            PeanutsNative.PLATFORM_ID, "Peanuts Native", emptyList(), setOf(PeanutsNative.EXTENSION),
+            listOf("peanutsnative"), recomp = true,
+        ),
+        // Switch 2 games for Banana Native, as the .nup files frontends list for it (its own docs put
+        // them in ROMs/banananative). Banana Native starts a game whose build is ready, and opens
+        // itself on that game otherwise.
+        Platform("banananative", "Banana Native", listOf("banananative"), setOf("nup"), listOf("banananative"), recomp = true),
+        // Ports that Recompa installed as Android apps. They are found among the installed apps, not
+        // in folders, and start like any app (see Recompa).
+        Platform(Recompa.PLATFORM_ID, "Recompa", emptyList(), emptySet(), emptyList(), recomp = true),
     )
 
     private val byIdMap = all.associateBy { it.id }

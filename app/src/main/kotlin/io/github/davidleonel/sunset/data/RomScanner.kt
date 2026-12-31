@@ -15,9 +15,12 @@ object RomScanner {
      */
     suspend fun scan(root: File): List<ScannedRom>? = withContext(Dispatchers.IO) {
         val folders = root.listFiles() ?: return@withContext null
-        val found = mutableListOf<ScannedRom>()
+        // Peanuts Native's entries can be in the ROM folder itself or in any folder one level down,
+        // whatever its name (often "switch" or "peanutsnative").
+        val found = PeanutsNative.entriesIn(root).toMutableList()
         for (folder in folders) {
             if (!folder.isDirectory) continue
+            found += PeanutsNative.entriesIn(folder)
             val platform = Platforms.byFolder(folder.name) ?: continue
             folder.walkTopDown()
                 .maxDepth(3)

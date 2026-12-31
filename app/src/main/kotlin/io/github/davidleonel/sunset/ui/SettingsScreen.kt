@@ -415,7 +415,8 @@ fun SettingsScreen(
                     modifier = Modifier.clickable { showEmulatorStatus = true },
                 )
             }
-            items(Platforms.all, key = { it.id }) { platform ->
+            // Recompa's ports are apps of their own, so there is no emulator to pick for them.
+            items(Platforms.all.filter { it.emulators.isNotEmpty() }, key = { it.id }) { platform ->
                 val emulator = Emulators.resolve(platform, choices, installed)
                 val explicit = choices[platform.id] != null
                 ListItem(

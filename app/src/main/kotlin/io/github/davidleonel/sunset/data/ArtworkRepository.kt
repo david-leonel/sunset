@@ -28,6 +28,7 @@ class ArtworkRepository(
     private val context: Context,
     private val dao: GameDao,
     private val prefs: Prefs,
+    private val recompa: Recompa,
 ) {
     private val folder get() = File(context.filesDir, "artwork").apply { mkdirs() }
 
@@ -100,7 +101,7 @@ class ArtworkRepository(
             dao.library().filter { isAuto(it.artworkUri) }
         } else {
             dao.libraryWithoutArtwork().filter { it.id.toString() !in tried }
-        }
+        }.filter { catalogCover(it) == null } // those get the cover Recompa's catalog has (applyCatalogCovers)
         var found = 0
         try {
             for ((index, game) in todo.withIndex()) {
@@ -128,6 +129,42 @@ class ArtworkRepository(
         val best = grids.minByOrNull { abs(it.width.toFloat() / it.height.coerceAtLeast(1) - wanted) } ?: return false
         apply(game, best, prefix = "auto")
         return true
+    }
+
+    // ---- covers from Recompa's catalog ----
+
+    /** The cover Recompa's catalog has for a port it installed, if any. */
+    private fun catalogCover(game: Game): String? =
+        if (game.kind == GameKind.APP && game.platformId == Recompa.PLATFORM_ID) {
+            game.packageName?.let { recompa.portFor(it)?.cover }
+        } else {
+            null
+        }
+
+    /**
+     * Gives Recompa's ports the covers its catalog lists for them. Needs no SteamGridDB key. A cover
+     * the user removed stays removed (the game is then in the "already tried" list). Returns how many
+     * covers were added.
+     */
+    suspend fun applyCatalogCovers(): Int {
+        val tried = prefs.artTried
+        val todo = dao.libraryWithoutArtwork()
+            .filter { it.id.toString() !in tried }
+            .mapNotNull { game -> catalogCover(game)?.let { game to it } }
+        var added = 0
+        for ((game, url) in todo) {
+            val extension = url.substringBefore('?').substringAfterLast('.', "png").lowercase()
+                .takeIf { it in setOf("png", "jpg", "jpeg", "webp") } ?: "png"
+            val file = newFile(game.id, "auto", extension)
+            try {
+                download(url, file)
+                setArtwork(game.id, file)
+                added++
+            } catch (e: SgdbException) {
+                DebugLog.add("Recompa cover for ${game.title}: ${e.message}")
+            }
+        }
+        return added
     }
 
     // ---- hero images (for the "Game artwork" background) ----
