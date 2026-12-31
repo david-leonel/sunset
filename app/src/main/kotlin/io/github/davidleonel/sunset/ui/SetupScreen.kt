@@ -357,7 +357,7 @@ private fun pageText(step: Step): Pair<String, String> = when (step) {
         "You can change all of them later in Settings."
     Step.Menu -> "How should your games look?" to
         "Carousel keeps one game in the centre. Tiles shows a row you scroll through, with an app dock along the bottom. " +
-        "Groups gives each console its own row, one below the other."
+        "Groups shows one console at a time, and up and down move to the next one."
     Step.Titles -> "Show game titles?" to "Titles can appear under the artwork, or you can keep it to artwork only."
     Step.Shape -> "Cover shape" to
         "Most covers on SteamGridDB are portrait like a game box. Square covers suit cartridges, discs and apps. " +
@@ -580,29 +580,34 @@ private fun GroupsPreview() {
                 Box(Modifier.width(22.dp).height(10.dp).clip(CircleShape).background(MaterialTheme.colorScheme.surfaceContainerHighest))
             }
         }
-        // Two consoles, each with its name and a carousel that starts at the left edge with the
-        // selected game. The second one is out of focus.
-        repeat(2) { row ->
-            Column(Modifier.weight(1f).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                Box(
-                    Modifier.width(30.dp).height(4.dp).clip(CircleShape)
-                        .background(MaterialTheme.colorScheme.onSurface.copy(alpha = if (row == 0) 0.75f else 0.4f)),
-                )
-                Row(
-                    Modifier.weight(1f).fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    val side = MaterialTheme.colorScheme.surfaceContainerHighest
-                    val first = if (row == 0) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.secondaryContainer
-                    listOf(if (row == 0) 1f else 0.85f, 0.68f, 0.68f, 0.68f, 0.68f).forEachIndexed { i, height ->
-                        MiniCover(
-                            Modifier.fillMaxHeight(height).aspectRatio(2f / 3f, matchHeightConstraintsFirst = true),
-                            color = if (i == 0) first else side,
-                        )
-                    }
+        // One console per screen: its name, then a carousel with the selected game in the middle.
+        // The other consoles are above and below it.
+        Column(Modifier.weight(1f).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Box(
+                Modifier.width(30.dp).height(4.dp).clip(CircleShape)
+                    .background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.75f)),
+            )
+            Row(
+                Modifier.weight(1f).fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(5.dp, Alignment.CenterHorizontally),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                listOf(0.84f, 0.84f, 1f, 0.84f, 0.84f).forEachIndexed { i, height ->
+                    MiniCover(
+                        Modifier.fillMaxHeight(height).aspectRatio(2f / 3f, matchHeightConstraintsFirst = true),
+                        color = if (i == 2) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerHighest,
+                    )
                 }
             }
+        }
+        // The bottom bar: the console's pill, then the selected game's title.
+        Row(
+            Modifier.fillMaxWidth().height(12.dp),
+            horizontalArrangement = Arrangement.spacedBy(5.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Box(Modifier.width(28.dp).height(12.dp).clip(CircleShape).background(MaterialTheme.colorScheme.secondaryContainer))
+            Box(Modifier.width(46.dp).height(5.dp).clip(CircleShape).background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.75f)))
         }
     }
 }

@@ -178,9 +178,12 @@ flowchart TD
 - **Sort order** (`Settings > Sort order`): recently played, A-Z, or recently added.
 - **Tiles** (`ui/TilesView.kt`) show as many equal tiles as fit, with an outline on the selected one. **Carousel**
   keeps the selected game in the middle.
-- **Groups** (`ui/GroupsScreen.kt`) puts each console in its own row, one below the other and A-Z by console name,
-  with apps in the games view as a last "Apps" row. Each row is a carousel that starts at the left edge: the selected
-  game is the first one shown, at full size, and the rest are smaller and faded. Each console can be collapsed to its
+- **Groups** (`ui/GroupsScreen.kt`) shows one console at a time, filling the screen, A-Z by console name, with apps in
+  the games view as a last "Apps" console. Up / down (or a vertical swipe) moves a whole screen to the console above or
+  below. Each console is a carousel with the selected game in the middle at full size, the rest smaller and faded. A
+  console with 7 or more games loops (past the last game comes the first again), so there are games on both sides of
+  the first one; smaller ones stop at both ends, so the same cover never shows twice at once. A bar along the bottom,
+  fixed like the top one, shows the console's name and the selected game's title. A collapsed console keeps its screen, with its name and game count. Each console can be collapsed to its
   name (tap the header, or Y) and has its own sort order (the chip next to its name, or Y); consoles you haven't
   changed use `Settings > Sort order`. Both are saved (`groups_collapsed` and `group_sorts` in `data/Prefs.kt`).
   Its top bar stays in place and starts with a view menu

@@ -196,9 +196,12 @@ frontends also rely on.
   sort order (recent, A-Z, added), and one of three layouts:
   - *Carousel:* `HorizontalPager`; cards scale and dim with distance from the center.
   - *Tiles:* `LazyRow` of equal tiles with an outline on the selection, plus the dock.
-  - *Groups:* its own screen (`GroupsScreen`). A `LazyColumn` with one carousel-style `HorizontalPager` per console
-    (left-aligned, the selected game first) under a top bar that doesn't scroll. The pager states are held by the
-    screen, so the D-pad drives the console in focus and every console keeps its place. Each console's header collapses
+  - *Groups:* its own screen (`GroupsScreen`). A `VerticalPager` with one full-height page per console, each holding a
+    carousel-style `HorizontalPager` (the selected game in the middle; with 7+ games it loops over a million virtual pages,
+    starting in the middle, `LOOP_MIN_GAMES` / `LOOP_PAGES`), between a top bar and a bottom bar that don't scroll
+    (`GameInfoBar`: the console and the selected game's title; not shown in the Android view). The
+    vertical pager decides which console has the focus, so the D-pad and a swipe agree. The carousels' states are held
+    by the screen, so the D-pad drives the console in focus and every console keeps its place. Each console's header collapses
     it and holds its own sort order; both are saved in `Prefs` (`collapsedGroups`, `groupSorts`). Menus (views, sort
     order, Y's console menu) are drawn inside the screen by one `PopupMenu`. The bar has a view menu (Emulation, Recomps, Android; the view is kept in `SunsetRoot`, not saved)
     and only the Favorites and collection pills. The Android view is the Apps page's `AppsGrid`: its tiles take the

@@ -1,7 +1,6 @@
 package io.github.davidleonel.sunset.ui
 
 import androidx.activity.compose.BackHandler
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -27,15 +26,14 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
-import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.PageSize
 import androidx.compose.foundation.pager.PagerState
+import androidx.compose.foundation.pager.VerticalPager
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -148,6 +146,34 @@ private fun groupGames(games: List<Game>, defaultSort: SortOrder, groupSorts: Ma
     return if (apps.isEmpty()) consoles else consoles + group(APPS_GROUP, "Apps", apps)
 }
 
+/**
+ * A console's carousel loops (past the last game comes the first again) once it has this many games.
+ * With fewer, the same cover would show twice on screen at once, so those stop at both ends.
+ */
+private const val LOOP_MIN_GAMES = 7
+
+/** Pages of a looping carousel. It starts in the middle, so it can go a very long way either way. */
+private const val LOOP_PAGES = 1_000_000
+
+private fun loops(gameCount: Int): Boolean = gameCount >= LOOP_MIN_GAMES
+
+/** How many pages a carousel of [gameCount] games has. */
+private fun carouselPages(gameCount: Int): Int = if (loops(gameCount)) LOOP_PAGES else gameCount
+
+/** The page a carousel starts on: the first game, near the middle when it loops. */
+private fun carouselStart(gameCount: Int): Int =
+    if (loops(gameCount)) LOOP_PAGES / 2 - (LOOP_PAGES / 2) % gameCount else 0
+
+/** The game a carousel page shows; pages repeat the list when the carousel loops. */
+private fun List<Game>.atPage(page: Int): Game? = if (isEmpty()) null else this[page.mod(size)]
+
+/**
+ * The page of game [index] on the same lap of the list as [page], so the carousel moves the short
+ * way there instead of spinning through the whole list.
+ */
+private fun pageOfIndex(page: Int, gameCount: Int, index: Int): Int =
+    if (loops(gameCount)) page - page.mod(gameCount) + index else index
+
 /** One row of a pop-up menu. */
 private data class MenuEntry(val label: String, val checked: Boolean, val onPick: () -> Unit)
 
@@ -232,8 +258,6 @@ fun GroupsScreen(
     var editing by remember { mutableStateOf<Game?>(null) }
     val chipListState = rememberLazyListState()
 
-    // The console in focus, by id so it follows a console whose row moves (a rescan, a new console).
-    var focusedGroupId by remember { mutableStateOf<String?>(null) }
     // True while the D-pad is on the view menu button instead of the games.
     var barFocus by remember { mutableStateOf(false) }
     // The pop-up menu that is open (views, a console's sort order, a console's options), if any,
@@ -270,7 +294,14 @@ fun GroupsScreen(
         groupGames(filtered, sortOrder, groupSorts)
     }
     val hasGames = groups.isNotEmpty()
-    val groupIndex = groups.indexOfFirst { it.id == focusedGroupId }.coerceAtLeast(0)
+    val groupsState = rememberUpdatedState(groups)
+
+    // One console per screen, one below the other. This pager decides which console has the focus,
+    // so the D-pad and a swipe always agree. A different view or pill starts on its first console.
+    val rowPager = remember(view, activeFilter) { PagerState(pageCount = { groupsState.value.size }) }
+    val rowPagerState = rememberUpdatedState(rowPager)
+    // The console the pager shows, or is on its way to.
+    val groupIndex = rowPager.targetPage.coerceIn(0, (groups.size - 1).coerceAtLeast(0))
     val currentGroup = groups.getOrNull(groupIndex)
 
     // One carousel per console. They live here rather than in the rows so the D-pad can move the
@@ -279,24 +310,21 @@ fun GroupsScreen(
     // Remembered once and reading everything through State, so the rows and the key handler always get
     // the same, current carousel. (A reference to a local function would compare equal across
     // recompositions and could keep handing out an old one.)
-    val groupsState = rememberUpdatedState(groups)
     val filterState = rememberUpdatedState(activeFilter)
     val pagerFor: (String) -> PagerState = remember {
         val pagers = mutableMapOf<String, PagerState>()
         val lookup: (String) -> PagerState = { groupId ->
             pagers.getOrPut("${filterState.value}|$groupId") {
-                PagerState(pageCount = { groupsState.value.firstOrNull { it.id == groupId }?.games?.size ?: 0 })
+                fun gameCount() = groupsState.value.firstOrNull { it.id == groupId }?.games?.size ?: 0
+                PagerState(currentPage = carouselStart(gameCount()), pageCount = { carouselPages(gameCount()) })
             }
         }
         lookup
     }
-    // The selected game: the first one shown in the console in focus. None while that console is collapsed.
+    // The selected game: the one in the middle of the console in focus. None while that console is collapsed.
     val current = currentGroup
         ?.takeIf { it.id !in collapsedGroups }
-        ?.let { it.games.getOrNull(pagerFor(it.id).currentPage) }
-
-    // A different pill starts again on the first console.
-    LaunchedEffect(activeFilter) { focusedGroupId = null }
+        ?.let { it.games.atPage(pagerFor(it.id).currentPage) }
 
     // L1 / R1 can change the pill while it is off-screen, so bring it into view.
     LaunchedEffect(activeFilter, pillIds) {
@@ -359,16 +387,27 @@ fun GroupsScreen(
         }
     }
 
+    // Read through State, so the reference handed to the rows never holds an old pager or list.
     fun focusGroup(group: GameGroup) {
-        focusedGroupId = group.id
         barFocus = false
+        val pager = rowPagerState.value
+        val index = groupsState.value.indexOfFirst { it.id == group.id }
+        if (index >= 0 && index != pager.targetPage) scope.launch { pager.animateScrollToPage(index) }
+    }
+
+    // Up / down: the console above or below, counting from where the pager is heading so quick
+    // presses add up.
+    fun moveRow(delta: Int) {
+        val pager = rowPagerState.value
+        val target = (pager.targetPage + delta).coerceIn(0, (groupsState.value.size - 1).coerceAtLeast(0))
+        scope.launch { pager.animateScrollToPage(target) }
     }
 
     // Left / right: slide the console's carousel one game, counting from where it is heading so
     // quick presses add up.
     fun move(group: GameGroup, delta: Int) {
         val pager = pagerFor(group.id)
-        val target = (pager.targetPage + delta).coerceIn(0, group.games.lastIndex)
+        val target = (pager.targetPage + delta).coerceIn(0, (carouselPages(group.games.size) - 1).coerceAtLeast(0))
         scope.launch { pager.animateScrollToPage(target) }
     }
 
@@ -398,7 +437,8 @@ fun GroupsScreen(
         if (order == group.sort) return
         onGroupSort(group.id, order)
         // In a new order the console starts on its first game again.
-        scope.launch { pagerFor(group.id).scrollToPage(0) }
+        val pager = pagerFor(group.id)
+        scope.launch { pager.scrollToPage(pageOfIndex(pager.targetPage, group.games.size, 0)) }
     }
 
     fun openSortMenu(group: GameGroup, anchor: MenuAnchor) = showMenu(
@@ -427,11 +467,11 @@ fun GroupsScreen(
         val list = group.games
         if (list.isEmpty()) return
         val pager = pagerFor(group.id)
-        val index = pager.targetPage.coerceIn(0, list.lastIndex)
+        val index = pager.targetPage.mod(list.size)
         val alphabetical = group.sort == SortOrder.ALPHABETICAL
         val target = if (alphabetical) letterJumpTarget(list, index, direction)
         else (index + direction * 10).coerceIn(0, list.lastIndex)
-        scope.launch { pager.scrollToPage(target) }
+        scope.launch { pager.scrollToPage(pageOfIndex(pager.targetPage, list.size, target)) }
         jumpLabel = if (alphabetical) letterOf(list[target]).toString() else "${target + 1} / ${list.size}"
         jumpPings++
     }
@@ -520,10 +560,10 @@ fun GroupsScreen(
                     Key.DirectionLeft -> { if (!collapsed) move(group, -1); true }
                     Key.DirectionRight -> { if (!collapsed) move(group, 1); true }
                     Key.DirectionUp -> {
-                        if (groupIndex == 0) barFocus = true else focusedGroupId = groups[groupIndex - 1].id
+                        if (groupIndex == 0) barFocus = true else moveRow(-1)
                         true
                     }
-                    Key.DirectionDown -> { focusedGroupId = groups[(groupIndex + 1).coerceAtMost(groups.lastIndex)].id; true }
+                    Key.DirectionDown -> { moveRow(1); true }
                     Key.ButtonL2 -> { if (!collapsed) jump(-1); true }
                     Key.ButtonR2 -> { if (!collapsed) jump(1); true }
                     Key.ButtonX -> { current?.let { editing = it }; true }
@@ -648,6 +688,7 @@ fun GroupsScreen(
                     )
                     else -> GroupList(
                             groups = groups,
+                            rowPager = rowPager,
                             focusedIndex = groupIndex,
                             pagerFor = pagerFor,
                             collapsedGroups = collapsedGroups,
@@ -664,6 +705,15 @@ fun GroupsScreen(
                             modifier = Modifier.fillMaxSize(),
                         )
                 }
+            }
+
+            // The bottom bar, fixed like the top one: the console in focus and its selected game.
+            val shownGroup = currentGroup
+            if (view != LibraryView.ANDROID && shownGroup != null) {
+                GameInfoBar(
+                    console = shownGroup.title,
+                    title = current?.title ?: "${shownGroup.games.size} games hidden",
+                )
             }
 
             if (showHints) HintBar(swapAB = swapAB, consoleMenu = hasGames)
@@ -733,6 +783,36 @@ private fun Modifier.anchoredTo(anchor: MenuAnchor): Modifier = layout { measura
         val y = if (below + menu.height <= constraints.maxHeight) below
         else (anchor.top - gap - menu.height).coerceAtLeast(0)
         menu.place(x, y)
+    }
+}
+
+/**
+ * The bar along the bottom: the console's name in a pill like the view menu button, then the title
+ * of the game in focus.
+ */
+@Composable
+private fun GameInfoBar(console: String, title: String, modifier: Modifier = Modifier) {
+    Row(
+        modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Surface(
+            shape = CircleShape,
+            color = MaterialTheme.colorScheme.secondaryContainer,
+            contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+        ) {
+            Box(Modifier.height(40.dp).padding(horizontal = 16.dp), contentAlignment = Alignment.Center) {
+                Text(console, style = MaterialTheme.typography.titleSmall, maxLines = 1)
+            }
+        }
+        Text(
+            title,
+            style = MaterialTheme.typography.titleMedium,
+            color = MaterialTheme.colorScheme.onSurface,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.padding(start = 16.dp),
+        )
     }
 }
 
@@ -834,12 +914,16 @@ private fun ComingLater(title: String, body: String, button: String? = null, onC
 }
 
 /**
- * The consoles one below the other, each with a header (name, sort order) and its games in a carousel.
- * The console in focus is scrolled to the top, so the next one always peeks in from below.
+ * The consoles one per screen, one below the other: each page has the console's header (name, sort
+ * order) and its games in a carousel as large as the page allows. Up / down or a swipe moves a whole
+ * page, so only one console shows at a time.
  */
 @Composable
 private fun GroupList(
     groups: List<GameGroup>,
+    /** One page per console; it decides which console is showing. */
+    rowPager: PagerState,
+    /** The console that has the focus (the one the pager shows or is heading to). */
     focusedIndex: Int,
     pagerFor: (String) -> PagerState,
     collapsedGroups: Set<String>,
@@ -858,60 +942,60 @@ private fun GroupList(
     onEdit: (Game) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val listState = rememberLazyListState()
+    // Read through a State so the pager always sees the current list.
+    val groupsNow = rememberUpdatedState(groups)
 
     // Everything is measured here: maxWidth / maxHeight can't be read inside the nested lambdas below.
     BoxWithConstraints(modifier) {
         val margin = 16.dp
         val headerHeight = 44.dp
         val titleSpace = if (showTitles) 30.dp else 0.dp
-        val rowSpacing = 12.dp
-        // About 1.65 consoles fit on screen at a time.
-        val rowHeight = maxHeight / 1.65f
-        val coverHeight = (rowHeight - headerHeight - titleSpace - rowSpacing).coerceAtLeast(96.dp)
+        // Room above and below the carousel, so the covers' shadows and the pager's edge breathe.
+        val gaps = 32.dp
+        // The whole page is the console's: the covers take what the header and title leave.
+        val coverHeight = (maxHeight - headerHeight - titleSpace - gaps).coerceAtLeast(96.dp)
         val coverWidth = if (square) coverHeight else coverHeight * (2f / 3f)
-        // The selected game is the first one on the left. The space after the last game lets even
-        // that one move all the way to the left.
-        val endPadding = (maxWidth - margin - coverWidth).coerceAtLeast(0.dp)
+        // The selected game is in the middle of the screen, as in the carousel menu style.
+        val sidePadding = ((maxWidth - coverWidth) / 2).coerceAtLeast(0.dp)
 
-        // A console that isn't fully on screen is scrolled to the top when it gets the focus.
-        LaunchedEffect(focusedIndex, groups.size) {
-            val info = listState.layoutInfo
-            val item = info.visibleItemsInfo.firstOrNull { it.index == focusedIndex }
-            val fullyShown = item != null && item.offset >= 0 &&
-                item.offset + item.size <= info.viewportEndOffset - info.afterContentPadding
-            if (!fullyShown) runCatching { listState.animateScrollToItem(focusedIndex) }
-        }
-
-        LazyColumn(
-            state = listState,
+        VerticalPager(
+            state = rowPager,
             modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(bottom = 8.dp),
-        ) {
-            itemsIndexed(groups, key = { _, group -> group.id }) { index, group ->
-                val focused = active && index == focusedIndex
-                val collapsed = group.id in collapsedGroups
-                Column(Modifier.fillMaxWidth().padding(bottom = rowSpacing)) {
-                    GroupHeader(
-                        group = group,
-                        collapsed = collapsed,
-                        focused = focused,
-                        accent = accent,
-                        onToggle = { onSetCollapsed(group, !collapsed) },
-                        onSortClick = { anchor -> onSortClick(group, anchor) },
-                        onPlaced = { anchor -> onHeaderPlaced(group.id, anchor) },
-                        // The chevron lines up with the first cover.
-                        modifier = Modifier.fillMaxWidth().height(headerHeight).padding(start = margin - 4.dp, end = margin),
-                    )
-                    AnimatedVisibility(visible = !collapsed) {
+            beyondViewportPageCount = 1,
+            key = { groupsNow.value.getOrNull(it)?.id ?: it.toString() },
+        ) { index ->
+            val group = groupsNow.value.getOrNull(index) ?: return@VerticalPager
+            val focused = active && index == focusedIndex
+            val collapsed = group.id in collapsedGroups
+            Column(Modifier.fillMaxSize()) {
+                GroupHeader(
+                    group = group,
+                    collapsed = collapsed,
+                    focused = focused,
+                    accent = accent,
+                    onToggle = { onSetCollapsed(group, !collapsed) },
+                    onSortClick = { anchor -> onSortClick(group, anchor) },
+                    onPlaced = { anchor -> onHeaderPlaced(group.id, anchor) },
+                    // The chevron lines up with the first cover.
+                    modifier = Modifier.fillMaxWidth().height(headerHeight).padding(start = margin - 4.dp, end = margin),
+                )
+                Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.CenterStart) {
+                    if (collapsed) {
+                        // Its page stays, so up / down still steps through every console.
+                        Text(
+                            "${group.games.size} games hidden. Tap the name, or press A, to show them.",
+                            style = MaterialTheme.typography.bodyLarge,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(horizontal = margin),
+                        )
+                    } else {
                         GroupRow(
                             games = group.games,
                             pager = pagerFor(group.id),
                             focused = focused,
                             coverWidth = coverWidth,
                             coverHeight = coverHeight,
-                            startPadding = margin,
-                            endPadding = endPadding,
+                            sidePadding = sidePadding,
                             showTitles = showTitles,
                             onFocus = { onFocus(group) },
                             onLaunch = onLaunch,
@@ -1011,9 +1095,9 @@ private fun SortChip(order: SortOrder, onClick: () -> Unit, modifier: Modifier =
 }
 
 /**
- * One console's games as a carousel that starts at the left edge: the selected game is the first one
- * shown, at full size, and the games after it are smaller and faded. A console without the focus steps
- * back a little as a whole, so the one you are in stands out.
+ * One console's games as a carousel: the selected game sits in the middle at full size, and the others
+ * shrink and fade with their distance from it. With enough games it loops, so there are games on both
+ * sides of the first one too. A console without the focus steps back a little as a whole.
  */
 @Composable
 private fun GroupRow(
@@ -1022,10 +1106,8 @@ private fun GroupRow(
     focused: Boolean,
     coverWidth: Dp,
     coverHeight: Dp,
-    /** Space before the selected game. */
-    startPadding: Dp,
-    /** Space after the last game, so it can still reach the left edge. */
-    endPadding: Dp,
+    /** Space on either side of the middle cover, so it sits in the centre of the screen. */
+    sidePadding: Dp,
     showTitles: Boolean,
     onFocus: () -> Unit,
     onLaunch: (Game) -> Unit,
@@ -1041,13 +1123,13 @@ private fun GroupRow(
         HorizontalPager(
             state = pager,
             modifier = Modifier.fillMaxWidth().height(coverHeight),
-            contentPadding = PaddingValues(start = startPadding, end = endPadding),
+            contentPadding = PaddingValues(horizontal = sidePadding),
             pageSize = PageSize.Fixed(coverWidth),
             pageSpacing = 12.dp,
             beyondViewportPageCount = 3,
-            key = { gamesState.value.getOrNull(it)?.id ?: it.toLong() },
+            // No game ids as keys: a looping carousel shows the same game on many pages.
         ) { page ->
-            val game = gamesState.value.getOrNull(page) ?: return@HorizontalPager
+            val game = gamesState.value.atPage(page) ?: return@HorizontalPager
             // 0 for the selected cover, 1 for covers one page or more away.
             val distance = {
                 ((pager.currentPage - page) + pager.currentPageOffsetFraction).absoluteValue.coerceIn(0f, 1f)
@@ -1080,12 +1162,13 @@ private fun GroupRow(
 
         if (showTitles) {
             Text(
-                games.getOrNull(pager.currentPage)?.title.orEmpty(),
+                games.atPage(pager.currentPage)?.title.orEmpty(),
                 style = MaterialTheme.typography.titleSmall,
                 color = if (focused) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.fillMaxWidth().padding(start = startPadding, end = startPadding, top = 8.dp),
+                textAlign = TextAlign.Center,
+                modifier = Modifier.fillMaxWidth().padding(start = 32.dp, end = 32.dp, top = 8.dp),
             )
         }
     }
