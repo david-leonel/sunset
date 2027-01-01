@@ -43,6 +43,7 @@ import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.Menu
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material3.Button
@@ -196,6 +197,11 @@ private fun playsWith(game: Game, choices: Map<String, String>, installed: Set<S
     return emulator?.name ?: if (platform.recomp) "${platform.name} (not installed)" else "None installed"
 }
 
+/** The top bar's buttons, in D-pad order. */
+private const val BAR_VIEW = 0
+private const val BAR_SEARCH = 1
+private const val BAR_SETTINGS = 2
+
 /** Holding the confirm button this long opens the game info instead of playing. */
 private const val HOLD_MS = 450L
 
@@ -304,6 +310,18 @@ fun GroupsScreen(
 
     // True while the D-pad is on the view menu button instead of the games.
     var barFocus by remember { mutableStateOf(false) }
+    // Which of the top bar's buttons the D-pad is on while [barFocus]: the view menu, search or settings.
+    var barItem by remember { mutableIntStateOf(BAR_VIEW) }
+    // Coming up to the bar always starts at the view menu.
+    LaunchedEffect(barFocus) { if (!barFocus) barItem = BAR_VIEW }
+
+    // The search overlay: what is typed, and the highlighted result (-1 while the field has the focus).
+    var searchOpen by remember { mutableStateOf(false) }
+    var searchQuery by remember { mutableStateOf("") }
+    var searchSelected by remember { mutableIntStateOf(-1) }
+    val searchFocus = remember { FocusRequester() }
+    // A game picked with "Go to": the carousel moves to it once its view and console are showing.
+    var goToGameId by remember { mutableStateOf<Long?>(null) }
     // The pop-up menu that is open (views, a console's sort order, a console's options), if any,
     // and the row the D-pad is on.
     var menu by remember { mutableStateOf<OpenMenu?>(null) }
@@ -403,9 +421,44 @@ fun GroupsScreen(
 
     // Keep keyboard / gamepad focus on the screen so the D-pad works without touching anything. The
     // Android view puts it on its first app instead.
-    LaunchedEffect(editing, view) {
+    LaunchedEffect(editing, view, searchOpen) {
         if (editing != null) return@LaunchedEffect
+        if (searchOpen) {
+            // The field is there once the search has started sliding in.
+            repeat(5) {
+                if (runCatching { searchFocus.requestFocus() }.isSuccess) return@LaunchedEffect
+                withFrameNanos { }
+            }
+            return@LaunchedEffect
+        }
         if (showingApps && !barFocus) focusFirstApp() else runCatching { focus.requestFocus() }
+    }
+
+    // Everything the search looks through: every game in the games view and every app.
+    val searchIndex = remember(all, apps) { (all + apps).distinctBy { it.id }.map(::SearchEntry) }
+    val recentGames = remember(all, apps) {
+        (all + apps).distinctBy { it.id }.filter { it.lastPlayed > 0 }.sortedByDescending { it.lastPlayed }.take(8)
+    }
+    val searchResults = remember(searchQuery, searchIndex, recentGames) {
+        if (searchForm(searchQuery).isEmpty()) recentGames else searchGames(searchIndex, searchQuery)
+    }
+
+    // "Go to" a search result: once its view's consoles are showing, move to its console and to it.
+    LaunchedEffect(goToGameId, groups, rowPager) {
+        val id = goToGameId ?: return@LaunchedEffect
+        val index = groups.indexOfFirst { group -> group.games.any { it.id == id } }
+        // The view it is in may still be switching over; this runs again when its consoles arrive.
+        if (index < 0) return@LaunchedEffect
+        val group = groups[index]
+        if (group.id in collapsedGroups) onGroupCollapsed(group.id, false)
+        // A new view's pager is laid out first.
+        withFrameNanos { }
+        withFrameNanos { }
+        rowPager.scrollToPage(index)
+        val pager = pagerFor(group.id)
+        val gameIndex = group.games.indexOfFirst { it.id == id }.coerceAtLeast(0)
+        pager.scrollToPage(pageOfIndex(pager.currentPage, group.games.size, gameIndex))
+        goToGameId = null
     }
 
     // ScreenScraper: once the selected game has stayed in focus for a moment, its description types
@@ -440,7 +493,7 @@ fun GroupsScreen(
     // the game info, which plays the video itself).
     val carouselMoving = rowPager.isScrollInProgress ||
         (currentGroup?.let { pagerFor(it.id).isScrollInProgress } == true)
-    val tvVideo = video.takeIf { !carouselMoving && !barFocus && infoGame == null }
+    val tvVideo = video.takeIf { !carouselMoving && !barFocus && infoGame == null && !searchOpen }
 
     // The blurred artwork background follows the selected game.
     val focusedArt = current?.let { it.heroUri ?: it.artworkUri }
@@ -455,6 +508,7 @@ fun GroupsScreen(
     }
     BackHandler(enabled = menu != null) { menu = null }
     BackHandler(enabled = infoGame != null) { infoGameId = null }
+    BackHandler(enabled = searchOpen) { searchOpen = false }
 
     // L2 / R2 badge, as in the other menu styles.
     var jumpLabel by remember { mutableStateOf<String?>(null) }
@@ -504,6 +558,34 @@ fun GroupsScreen(
         onViewChange(choice)
         // With no apps there is nothing to move through, so the D-pad stays on the menu button.
         barFocus = choice == LibraryView.ANDROID && apps.isEmpty()
+    }
+
+    fun openSearch() {
+        menu = null
+        searchQuery = ""
+        searchSelected = -1
+        searchOpen = true
+    }
+
+    // Plays a result: games with the launch animation, apps from the Android view straight away.
+    fun playFromSearch(game: Game) {
+        searchOpen = false
+        if (game.inGames) onLaunch(game) else onLaunchApp(game)
+    }
+
+    // Shows a result where it lives: its view, its console, and the carousel on it.
+    fun goToFromSearch(game: Game) {
+        searchOpen = false
+        barFocus = false
+        if (!game.inGames) {
+            focusedAppIndex = apps.sortedBy { it.title.lowercase() }.indexOfFirst { it.id == game.id }.coerceAtLeast(0)
+            onViewChange(LibraryView.ANDROID)
+            return
+        }
+        filter = null
+        val target = if (game.isRecomp()) LibraryView.RECOMPS else LibraryView.EMULATION
+        if (view != target) onViewChange(target)
+        goToGameId = game.id
     }
 
     fun openViewMenu() = showMenu(
@@ -585,6 +667,43 @@ fun GroupsScreen(
                 // Another button while it is held: neither play nor open the info.
                 if (event.key !in confirmKeys && hold.game != null) hold.reset()
 
+                // The search: typing goes to the field; down / up move through the results (the keyboard
+                // goes away while they have the focus), A plays, X goes to the game, B closes (BackHandler).
+                if (searchOpen) {
+                    val results = searchResults
+                    val inField = searchSelected < 0
+                    fun toResults() {
+                        if (results.isEmpty()) return
+                        searchSelected = 0
+                        runCatching { focus.requestFocus() }
+                    }
+                    return@onPreviewKeyEvent when (event.key) {
+                        Key.DirectionDown -> {
+                            if (inField) toResults() else searchSelected = (searchSelected + 1).coerceAtMost(results.lastIndex)
+                            true
+                        }
+                        Key.DirectionUp -> {
+                            if (searchSelected > 0) {
+                                searchSelected--
+                            } else if (searchSelected == 0) {
+                                searchSelected = -1
+                                runCatching { searchFocus.requestFocus() }
+                            }
+                            true
+                        }
+                        in confirmKeys -> {
+                            if (inField) toResults() else results.getOrNull(searchSelected)?.let(::playFromSearch)
+                            true
+                        }
+                        Key.ButtonX -> { if (!inField) results.getOrNull(searchSelected)?.let(::goToFromSearch); true }
+                        back, Key.Back, Key.Escape -> false
+                        // In the field the cursor moves; in the list there is nowhere to go sideways.
+                        Key.DirectionLeft, Key.DirectionRight -> !inField
+                        Key.ButtonY, Key.ButtonL1, Key.ButtonR1, Key.ButtonL2, Key.ButtonR2, Key.ButtonStart, Key.ButtonSelect -> true
+                        else -> false
+                    }
+                }
+
                 // The game info: A plays, X edits, Y favorites, up / down scroll, B closes (BackHandler).
                 val info = infoGame
                 if (info != null) {
@@ -620,7 +739,17 @@ fun GroupsScreen(
 
                 if (barFocus) {
                     return@onPreviewKeyEvent when (event.key) {
-                        confirm, Key.DirectionCenter, Key.Enter, Key.NumPadEnter -> { openViewMenu(); true }
+                        confirm, Key.DirectionCenter, Key.Enter, Key.NumPadEnter -> {
+                            when (barItem) {
+                                BAR_SEARCH -> openSearch()
+                                BAR_SETTINGS -> onOpenSettings()
+                                else -> openViewMenu()
+                            }
+                            true
+                        }
+                        // Along the top bar: the view menu, search, settings.
+                        Key.DirectionRight -> { barItem = (barItem + 1).coerceAtMost(BAR_SETTINGS); true }
+                        Key.DirectionLeft -> { barItem = (barItem - 1).coerceAtLeast(BAR_VIEW); true }
                         Key.DirectionDown -> {
                             barFocus = false
                             when {
@@ -631,7 +760,7 @@ fun GroupsScreen(
                             }
                         }
                         // X / Y would open the menu of the app that still holds the focus underneath.
-                        Key.DirectionUp, Key.DirectionLeft, Key.DirectionRight, Key.ButtonX, Key.ButtonY -> true
+                        Key.DirectionUp, Key.ButtonX, Key.ButtonY -> true
                         else -> false
                     }
                 }
@@ -708,7 +837,7 @@ fun GroupsScreen(
             ) {
                 ViewMenuButton(
                     view = view,
-                    focused = barFocus && menu == null,
+                    focused = barFocus && barItem == BAR_VIEW && menu == null && !searchOpen,
                     accent = accent,
                     onClick = { if (menu != null) menu = null else openViewMenu() },
                     modifier = Modifier.onGloballyPositioned { viewButtonAnchor = it.toAnchor() },
@@ -768,13 +897,28 @@ fun GroupsScreen(
                     if (retro) RetroLoader() else CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
                     Spacer(Modifier.width(8.dp))
                 }
-                // No Apps button here: the Android view in the menu shows the apps.
+                // No Apps button here: the Android view in the menu shows the apps. The D-pad reaches
+                // these two from the view menu button, with right.
+                val searchFocused = barFocus && barItem == BAR_SEARCH && menu == null && !searchOpen
+                val settingsFocused = barFocus && barItem == BAR_SETTINGS && menu == null && !searchOpen
                 if (retro) {
-                    RetroButton(onClick = onOpenSettings, modifier = Modifier.padding(end = 12.dp)) { color ->
+                    RetroButton(onClick = ::openSearch, modifier = Modifier.padding(end = 12.dp), focused = searchFocused) { color ->
+                        PixelIcon(PixelIcons.Magnifier, color, Modifier.size(22.dp))
+                    }
+                    RetroButton(onClick = onOpenSettings, modifier = Modifier.padding(end = 12.dp), focused = settingsFocused) { color ->
                         PixelIcon(PixelIcons.Gear, color, Modifier.size(22.dp))
                     }
                 } else {
-                    IconButton(onClick = onOpenSettings) {
+                    IconButton(
+                        onClick = ::openSearch,
+                        modifier = Modifier.border(3.dp, if (searchFocused) accent else Color.Transparent, CircleShape),
+                    ) {
+                        Icon(Icons.Default.Search, contentDescription = "Search")
+                    }
+                    IconButton(
+                        onClick = onOpenSettings,
+                        modifier = Modifier.border(3.dp, if (settingsFocused) accent else Color.Transparent, CircleShape),
+                    ) {
                         Icon(Icons.Default.Settings, contentDescription = "Settings")
                     }
                 }
@@ -906,6 +1050,29 @@ fun GroupsScreen(
                 onToggleFavorite = { onToggleFavorite(game) },
             )
         }
+
+        SearchOverlay(
+            visible = searchOpen,
+            query = searchQuery,
+            onQueryChange = {
+                searchQuery = it
+                searchSelected = -1
+            },
+            results = searchResults,
+            showingRecent = searchForm(searchQuery).isEmpty(),
+            selected = searchSelected,
+            fieldFocus = searchFocus,
+            swapAB = swapAB,
+            onSubmit = {
+                if (searchResults.isNotEmpty()) {
+                    searchSelected = 0
+                    runCatching { focus.requestFocus() }
+                }
+            },
+            onPlay = ::playFromSearch,
+            onGoTo = ::goToFromSearch,
+            onClose = { searchOpen = false },
+        )
 
         menu?.let { open ->
             // A tap anywhere outside the menu closes it, and doesn't reach the games underneath.

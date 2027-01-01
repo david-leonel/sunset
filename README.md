@@ -142,6 +142,7 @@ the Apps page, and so do ports you installed some other way. To fetch this, Suns
 | L1 / R1 | Previous / next platform (Groups: Favorites and collections) |
 | L2 / R2 | Previous / next letter (A-Z order), otherwise ten games back / ahead |
 | D-pad down / up | Tiles view: move to the dock and back. Groups: move between consoles; up from the first one reaches the view menu, A opens it. A on a collapsed console opens it again. In the Android view the D-pad moves through the apps as on the Apps page, and up from the top row reaches the view menu |
+| D-pad left / right on the top bar | Groups: move between the view menu, Search and Settings |
 | Select | Apps page |
 | Start | Settings |
 | B | Back |
@@ -151,6 +152,13 @@ the Apps page, and so do ports you installed some other way. To fetch this, Suns
 case (or its video), platform, ScreenScraper's description and facts (with an account), and its place in the library:
 the emulator it plays with, when it was last played and added, its file, size and folder, and its collections. In
 there, A plays, X edits, Y favorites, up / down scroll the description and B closes. The buttons can be tapped too.
+
+**Search (Groups):** the magnifier left of Settings (or up to the top bar, right, A) drops down a search over every
+game on every console and every app, from any view. Matching ignores case, accents and punctuation, and every word
+you type must appear in the title or the console's name ("mario gba"). Titles that start with what you typed come
+first. With nothing typed it lists the games you played last. Down (or the keyboard's search key) moves into the
+results; A plays, X goes to the game (switching to its view and console), up from the first result goes back to the
+field and B closes. On the touch screen, tap a result to play it or long-press it to go to it.
 
 If A and B are the wrong way round: `Settings > Swap A and B buttons`.
 

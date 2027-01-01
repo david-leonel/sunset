@@ -92,6 +92,7 @@ GameBox.kt             Retro 3D game case (front, spine, edge) for the Carousel 
 RetroTv.kt             Pixel-art TV that plays a game's video (MediaPlayer on a TextureView, muted, looping)
 GameInfoOverlay.kt     Groups: everything about one game (case or video, details, library facts), opened by holding it
 LaunchAnimation.kt     Retro launch: the case lifts off, a pixel dissolve covers the screen, title and loading bar
+SearchOverlay.kt       Groups: the search that drops down from the top bar, and the matching (searchForm, searchGames)
 DetailsActions.kt      Hands the ScreenScraper lookups to the Groups screen
 RetroBackground.kt     Retro versions of the drawn backgrounds (dithered sky, pixel waves, pixel desktop)
     AppsIcon.kt, ArtworkActions.kt   Icon vector, action bundle for dialogs
@@ -244,6 +245,15 @@ frontends also rely on.
     order, Y's console menu) are drawn inside the screen by one `PopupMenu`. The bar has a view menu (Emulation, Recomps, Android; the view is kept in `SunsetRoot`, not saved)
     and only the Favorites and collection pills. The Android view is the Apps page's `AppsGrid`: its tiles take the
     focus themselves, and `GroupsScreen` only moves it between the grid's top row and the view menu button.
+  - *Search (Groups):* a button left of Settings opens `SearchOverlay`, which drops down over the current view. It
+    looks through every game in the games view plus every app (`SearchEntry` per game, rebuilt when either list
+    changes). Titles and console names are folded with `searchForm` (NFD, marks removed, lower case, punctuation to
+    spaces); every query word must appear, titles starting with the query rank first, then titles with a word starting
+    with the first query word, then A-Z, capped at 60. An empty query lists the last 8 played. The text field has the
+    keyboard focus while the D-pad is in it; moving down hands the focus back to the screen's `Box`, and the highlighted
+    row (`searchSelected`, -1 for the field) is driven by `GroupsScreen`'s key handler. "Go to" switches the view
+    (Recomps for recomps, Android for apps), then `goToGameId` waits for that view's consoles and scrolls the
+    vertical pager and the console's carousel to the game.
 - **Edit dialog:** rename, favorite, collections (tick boxes plus "New collection"), per-game emulator, find artwork
   online / pick local image / remove, move back to Apps, uninstall. While a collection's pill is selected, the dialog
   offers "Remove from <collection>" and leaves that collection out of the tick-box list.
@@ -256,7 +266,8 @@ frontends also rely on.
 - The games view is one focusable `Box` that handles keys in `onPreviewKeyEvent`: D-pad, A (or B when swapped) to
   launch, X/Y to edit, L1/R1 to change platform, L2/R2 to jump a letter (A-Z sort) or ten games, Start/Menu for
   Settings, Select for Apps, Down/Up between tiles and dock. `GroupsScreen` works the same way, with Up/Down
-  between consoles and Up from the first console onto the view menu button. Its menu is drawn inside the screen
+  between consoles and Up from the first console onto the top bar, where Left/Right move between the view menu,
+  Search and Settings (`barItem`, reset to the view menu whenever the D-pad leaves the bar). Its menu is drawn inside the screen
   rather than as a popup, so the same handler (and the A/B swap) drives it.
 - Everywhere else, `MainActivity` turns the confirm button into `DPAD_CENTER` (so Compose clicks the focused item) and
   the back button into a system back press.
