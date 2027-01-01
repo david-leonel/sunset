@@ -1550,6 +1550,7 @@ private fun GroupRow(
     // Read through a State so the pager always sees the current list.
     val gamesState = rememberUpdatedState(games)
     val hideState = rememberUpdatedState(hideSelected)
+    val launchStage = LocalLaunchStage.current
     val rowScale by animateFloatAsState(if (focused) 1f else 0.9f, label = "rowScale")
     val rowDim by animateFloatAsState(if (focused) 0f else 0.3f, label = "rowDim")
     val retro = LocalRetro.current
@@ -1586,9 +1587,13 @@ private fun GroupRow(
                 val scale = lerp(1f, 0.84f, distance()) * rowScale
                 scaleX = scale
                 scaleY = scale
-                // Fully hidden (not faded), so the shadow never ends up in an offscreen layer.
-                alpha = if (hideState.value && distance() < 0.5f) 0f else 1f
+                // Fully hidden (not faded), so the shadow never ends up in an offscreen layer. Hidden
+                // while the TV stands in its place, and while its copy flies out for a launch.
+                val middle = distance() < 0.5f
+                alpha = if (middle && (hideState.value || launchStage.flying == game.id)) 0f else 1f
             }
+                // The launch animation lifts the case off from exactly here.
+                .onGloballyPositioned { if (focused && page == pager.currentPage) launchStage.report(game.id, it) }
             if (retro) {
                 // Retro: every game is a 3D case. The ones on either side turn to face the middle,
                 // the one in focus sways gently.

@@ -91,6 +91,7 @@ Retro.kt               Pixel-art building blocks: stepped corners, framed panels
 GameBox.kt             Retro 3D game case (front, spine, edge) for the Carousel and Groups styles
 RetroTv.kt             Pixel-art TV that plays a game's video (MediaPlayer on a TextureView, muted, looping)
 GameInfoOverlay.kt     Groups: everything about one game (case or video, details, library facts), opened by holding it
+LaunchAnimation.kt     Retro launch: the case lifts off, a pixel dissolve covers the screen, title and loading bar
 DetailsActions.kt      Hands the ScreenScraper lookups to the Groups screen
 RetroBackground.kt     Retro versions of the drawn backgrounds (dithered sky, pixel waves, pixel desktop)
     AppsIcon.kt, ArtworkActions.kt   Icon vector, action bundle for dialogs
@@ -293,6 +294,13 @@ frontends also rely on.
   perspective and their edges meet; `translationX` moves the case back so it seems to turn around its centre. The
   angle comes from the card's signed distance to the middle (`caseAngle`) plus, for the case in focus, a sway
   (`rememberCaseSway`, 10 to 26 degrees). Everything is read in the layer blocks, so turning never recomposes.
+- Launch animation (`RetroLaunchOverlay`): the Carousel and Groups styles report the middle case's bounds to a
+  shared `LaunchStage` (`onGloballyPositioned`, a plain field so it never recomposes). On launch a copy of the case
+  flies from there to the middle (spring, keyframed tilt) and the carousel hides its own case (`LaunchStage.flying`,
+  read in a layer). A pixel dissolve (12 dp squares, ordered by distance from the case plus a 4x4 Bayer term) covers
+  the screen in deep teal. The emulator is started after 650 ms instead of 300 ms, so the flight is seen. When the
+  launch ends (the game took over, or it failed) everything runs in reverse; after a real launch that happens when
+  Sunset is shown again, so returning from a game drops the case back into the carousel. Modern keeps its circle wipe.
 - Focus animation: `focusBrackets` draws four pixel corner brackets outside the focused item. They move in and out
   on `LocalFocusBeat`, one 150 ms timer for the whole theme (a coroutine, not a frame animation), read only while
   drawing, so only the focused item redraws.

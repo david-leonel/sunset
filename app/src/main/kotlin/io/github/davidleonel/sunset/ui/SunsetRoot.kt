@@ -36,6 +36,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 import io.github.davidleonel.sunset.MainViewModel
+import io.github.davidleonel.sunset.data.AppTheme
 import io.github.davidleonel.sunset.data.BackgroundStyle
 import io.github.davidleonel.sunset.data.Game
 import io.github.davidleonel.sunset.data.GameKind
@@ -176,11 +177,15 @@ fun SunsetRoot(vm: MainViewModel = viewModel()) {
     // Launch animation: the screen goes black first, then the emulator is started. If we are still
     // here a moment later the launch failed (the message says why), so the launcher comes back.
     var launching by remember { mutableStateOf(false) }
+    var launchingGame by remember { mutableStateOf<Game?>(null) }
+    // Retro: the case flies out and the screen dissolves first, so the emulator starts a little later.
+    val launchDelay = if (appTheme == AppTheme.RETRO) 650L else 300L
     fun launchWithAnimation(game: Game) {
         if (launching) return
+        launchingGame = game
         launching = true
         scope.launch {
-            delay(300)
+            delay(launchDelay)
             vm.launchGame(game)
             delay(2500)
             launching = false
@@ -420,7 +425,8 @@ fun SunsetRoot(vm: MainViewModel = viewModel()) {
                     )
                 }
             }
-            LaunchOverlay(active = launching)
+            if (LocalRetro.current) RetroLaunchOverlay(active = launching, game = launchingGame)
+            else LaunchOverlay(active = launching)
             BootCurtain(visible = !coversReady)
             SnackbarHost(
                 snackbar,

@@ -67,6 +67,7 @@ import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
@@ -515,6 +516,7 @@ fun GamesScreen(
                         val sidePadding = ((maxWidth - cardWidth) / 2).coerceAtLeast(0.dp)
                         val retro = LocalRetro.current
                         val sway = if (retro) rememberCaseSway() else null
+                        val launchStage = LocalLaunchStage.current
 
                         Column(
                             Modifier.fillMaxSize(),
@@ -549,7 +551,11 @@ fun GamesScreen(
                                     val scale = lerp(1f, 0.84f, distance())
                                     scaleX = scale
                                     scaleY = scale
+                                    // Hidden while its copy flies out for a launch (Retro).
+                                    alpha = if (distance() < 0.5f && launchStage.flying == game.id) 0f else 1f
                                 }
+                                    // The launch animation lifts the case off from exactly here.
+                                    .onGloballyPositioned { if (page == pagerState.currentPage) launchStage.report(game.id, it) }
                                 if (retro) {
                                     // Retro: 3D cases, as in the Groups style.
                                     GameBox3D(

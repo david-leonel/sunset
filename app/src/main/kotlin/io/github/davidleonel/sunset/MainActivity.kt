@@ -7,11 +7,15 @@ import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import io.github.davidleonel.sunset.data.AppTheme
+import io.github.davidleonel.sunset.ui.LaunchStage
+import io.github.davidleonel.sunset.ui.LocalLaunchStage
 import io.github.davidleonel.sunset.ui.SunsetRoot
 import io.github.davidleonel.sunset.ui.SunsetTheme
 
@@ -31,8 +35,12 @@ class MainActivity : ComponentActivity() {
                     enableEdgeToEdge()
                 }
             }
+            // Shared by the carousel and the launch animation: where the selected case is on screen.
+            val launchStage = remember { LaunchStage() }
             SunsetTheme(theme) {
-                SunsetRoot(vm)
+                CompositionLocalProvider(LocalLaunchStage provides launchStage) {
+                    SunsetRoot(vm)
+                }
             }
         }
     }

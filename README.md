@@ -56,7 +56,10 @@ you go, and `Settings > Run setup again` brings it back.
   window-style menus with "- + x" title bars and pixel hearts for favorites. In the Carousel and Groups styles
   every game is a 3D case with a spine (the cover art wrapping round, with the title down it): the cases on
   either side turn to face the middle, and the one in focus is held at an angle and sways slowly. The item in
-  focus is marked by pixel corner brackets that move in and out. Waits get retro loaders: marching blocks while scanning, an
+  focus is marked by pixel corner brackets that move in and out. Launching a game lifts its case off the carousel:
+  it springs to the middle of the screen with a tilt while a dithered pixel dissolve in deep teal spreads out from
+  it, then waits there, swaying, with the title typed out over a loading bar. Coming back, the case drops back
+  into its place as the screen clears. Waits get retro loaders: marching blocks while scanning, an
   hourglass with typed-out text at start-up, and a segment bar while a game launches. The backgrounds become pixel
   art with a faint linen texture: "Dithered sky", "Pixel desktop" (old OS windows drifting past sparkles),
   "Pixel sunset" (the Waves style: a striped sun setting over the sea, its rays turning slowly while its
