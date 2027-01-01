@@ -37,6 +37,12 @@ data class GameDetails(
     val players: String? = null,
     /** The gameplay video, without any credentials in it (they are added when it is downloaded). */
     val videoUrl: String? = null,
+    /** The back of the box (ScreenScraper's "box-2D-back"), likewise without credentials. */
+    val backCoverUrl: String? = null,
+    /** The disc or cartridge itself ("support-2D"). */
+    val mediaUrl: String? = null,
+    /** The game's manual, a PDF ("manuel"). */
+    val manualUrl: String? = null,
 )
 
 @Dao

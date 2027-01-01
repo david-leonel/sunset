@@ -61,7 +61,9 @@ class Backup(
                     .put("inGames", game.inGames)
                     .put("hidden", game.hidden)
                     .put("favorite", game.favorite)
-                    .put("emulatorId", game.emulatorId ?: JSONObject.NULL),
+                    .put("emulatorId", game.emulatorId ?: JSONObject.NULL)
+                    .put("playTimeMs", game.playTimeMs)
+                    .put("playCount", game.playCount),
             )
         }
         // Collections with the ids of their games (the ids above are kept on restore).
@@ -153,6 +155,9 @@ class Backup(
                 favorite = item.optBoolean("favorite", false),
                 emulatorId = item.str("emulatorId"),
                 heroUri = uriOf(item.str("hero")),
+                // Older backups have no play time.
+                playTimeMs = item.optLong("playTimeMs"),
+                playCount = item.optInt("playCount"),
             )
         }
 

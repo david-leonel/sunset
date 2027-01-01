@@ -778,6 +778,7 @@ private fun SortPreview(order: SortOrder) {
         SortOrder.ALPHABETICAL -> listOf("A", "B", "C", "D")
         SortOrder.RECENT -> listOf("M", "Z", "A", "C")
         SortOrder.ADDED -> listOf("NEW", "K", "F", "B")
+        SortOrder.PLAY_TIME -> listOf("9 h", "2 h", "A", "C")
     }
     Column(
         Modifier.fillMaxSize().padding(horizontal = 10.dp, vertical = 8.dp),
@@ -800,6 +801,7 @@ private fun SortPreview(order: SortOrder) {
                 SortOrder.RECENT -> "last played first"
                 SortOrder.ALPHABETICAL -> "A to Z"
                 SortOrder.ADDED -> "newest first"
+                SortOrder.PLAY_TIME -> "most played first"
             },
             style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,

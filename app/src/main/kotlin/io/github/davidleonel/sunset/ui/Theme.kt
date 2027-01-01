@@ -27,6 +27,12 @@ import io.github.davidleonel.sunset.data.AppTheme
 /** True inside the Retro theme. Components that draw their own chrome check it to switch to pixel art. */
 val LocalRetro = staticCompositionLocalOf { false }
 
+/**
+ * The "Animations" setting: false stops the motion that runs while nothing happens (the drifting
+ * background, the swaying case in focus), to save battery. Motion in answer to the user stays.
+ */
+val LocalAnimations = staticCompositionLocalOf { true }
+
 /** Whether the app looks dark: the Retro theme never does (it is butter yellow), the Modern one follows the system. */
 @Composable
 fun darkLook(): Boolean = !LocalRetro.current && isSystemInDarkTheme()
@@ -39,10 +45,17 @@ fun darkLook(): Boolean = !LocalRetro.current && isSystemInDarkTheme()
 @Composable
 fun SunsetTheme(theme: AppTheme = AppTheme.MODERN, content: @Composable () -> Unit) {
     if (theme == AppTheme.RETRO) {
-        // One beat for every focus animation, so all of them move together.
+        // One beat for every focus animation, so all of them move together, and one clock for the
+        // idle motion (background, swaying case).
         val beat = rememberFocusBeat()
+        val tick = rememberRetroTick(running = LocalAnimations.current)
         MaterialTheme(colorScheme = RetroTheme.colors, typography = RetroTheme.typography, shapes = RetroTheme.shapes) {
-            CompositionLocalProvider(LocalRetro provides true, LocalFocusBeat provides beat, content = content)
+            CompositionLocalProvider(
+                LocalRetro provides true,
+                LocalFocusBeat provides beat,
+                LocalRetroTick provides tick,
+                content = content,
+            )
         }
         return
     }

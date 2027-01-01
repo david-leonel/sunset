@@ -1,11 +1,6 @@
 package io.github.davidleonel.sunset.ui
 
 import android.graphics.Bitmap
-import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
@@ -36,8 +31,6 @@ import kotlin.math.sin
 /** One loop of every retro animation, in seconds. Each motion repeats exactly within it. */
 private const val RETRO_LOOP = 90f
 
-/** Like an old console, the retro backgrounds change (and redraw) only this many times a second. */
-private const val RETRO_FPS = 15f
 
 /**
  * The Retro theme's version of the drawn backgrounds. Everything sits on a grid of big square
@@ -70,19 +63,18 @@ internal fun RetroBackdrop(style: BackgroundStyle, colors: BackgroundColors, ani
     )
 }
 
-/** Seconds into the loop, stepping [RETRO_FPS] times a second. A constant 0 when animation is off. */
+/**
+ * Seconds into the loop, from the theme's clock ([LocalRetroTick]), so it steps [RETRO_FPS] times a
+ * second together with the case in focus. A constant 0 when animation is off.
+ */
 @Composable
 private fun rememberRetroTime(animated: Boolean): State<Float> {
-    if (!animated) return remember { mutableFloatStateOf(0f) }
-    val transition = rememberInfiniteTransition(label = "retro")
-    val raw = transition.animateFloat(
-        initialValue = 0f,
-        targetValue = RETRO_LOOP,
-        animationSpec = infiniteRepeatable(tween(durationMillis = (RETRO_LOOP * 1000).toInt(), easing = LinearEasing)),
-        label = "retroTime",
-    )
-    // Only a new step invalidates the drawing, so the background redraws 15 times a second, not 60.
-    return remember(raw) { derivedStateOf { floor(raw.value * RETRO_FPS) / RETRO_FPS } }
+    val tick = LocalRetroTick.current
+    return remember(tick, animated) {
+        derivedStateOf {
+            if (animated) (retroMillis(tick.value) % (RETRO_LOOP * 1000).toLong()) / 1000f else 0f
+        }
+    }
 }
 
 private class PixelGrid(val cell: Float, val cols: Int, val rows: Int)

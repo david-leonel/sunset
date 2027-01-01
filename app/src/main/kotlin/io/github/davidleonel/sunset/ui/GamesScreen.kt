@@ -119,6 +119,7 @@ internal fun List<Game>.sortedFor(order: SortOrder): List<Game> = when (order) {
     SortOrder.RECENT -> sortedWith(compareByDescending<Game> { it.lastPlayed }.thenBy { it.title.lowercase() })
     SortOrder.ALPHABETICAL -> sortedBy { it.title.lowercase() }
     SortOrder.ADDED -> sortedWith(compareByDescending<Game> { it.addedAt }.thenBy { it.title.lowercase() })
+    SortOrder.PLAY_TIME -> sortedWith(compareByDescending<Game> { it.playTimeMs }.thenBy { it.title.lowercase() })
 }
 
 /**
@@ -195,6 +196,8 @@ fun GamesScreen(
     onOpenSettings: () -> Unit,
     onRequestAccess: () -> Unit,
     onPickFolder: () -> Unit,
+    /** Counts Home presses: each one closes the open dialogs, as on other launchers. */
+    homePresses: Int = 0,
 ) {
     val scope = rememberCoroutineScope()
     val focus = remember { FocusRequester() }
@@ -211,6 +214,13 @@ fun GamesScreen(
     var dockEditing by remember { mutableStateOf<Game?>(null) }
     var pickerOpen by remember { mutableStateOf(false) }
     val dockFocus = dockFocusRaw?.takeIf { dockVisible }?.coerceIn(0, (dock.itemCount - 1).coerceAtLeast(0))
+    LaunchedEffect(homePresses) {
+        if (homePresses == 0) return@LaunchedEffect
+        editing = null
+        dockEditing = null
+        pickerOpen = false
+        dockFocusRaw = null
+    }
 
     val all = games.orEmpty()
     val platformIds = remember(all, collections) {

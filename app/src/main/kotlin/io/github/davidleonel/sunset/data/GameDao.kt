@@ -78,4 +78,11 @@ interface GameDao {
 
     @Query("UPDATE games SET lastPlayed = :time WHERE id = :id")
     suspend fun markPlayed(id: Long, time: Long)
+
+    @Query("UPDATE games SET inGames = :inGames, hidden = :hidden WHERE id = :id")
+    suspend fun setPlacement(id: Long, inGames: Boolean, hidden: Boolean)
+
+    /** Adds one timed session to a game's play time. */
+    @Query("UPDATE games SET playTimeMs = playTimeMs + :durationMs, playCount = playCount + 1 WHERE id = :id")
+    suspend fun addPlayTime(id: Long, durationMs: Long)
 }

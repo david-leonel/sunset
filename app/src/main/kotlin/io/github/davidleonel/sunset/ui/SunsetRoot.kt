@@ -40,6 +40,7 @@ import io.github.davidleonel.sunset.data.AppTheme
 import io.github.davidleonel.sunset.data.BackgroundStyle
 import io.github.davidleonel.sunset.data.Game
 import io.github.davidleonel.sunset.data.GameKind
+import io.github.davidleonel.sunset.data.GameMedia
 import io.github.davidleonel.sunset.data.HomeApp
 import io.github.davidleonel.sunset.data.MenuStyle
 import io.github.davidleonel.sunset.data.StorageAccess
@@ -86,16 +87,27 @@ fun SunsetRoot(vm: MainViewModel = viewModel()) {
     val screenScraperUser by vm.screenScraperUser.collectAsStateWithLifecycle()
     val gameVideos by vm.gameVideos.collectAsStateWithLifecycle()
     val savedDetails by vm.savedDetails.collectAsStateWithLifecycle()
+    val sounds by vm.sounds.collectAsStateWithLifecycle()
+    val soundVolume by vm.soundVolume.collectAsStateWithLifecycle()
+    val vibration by vm.vibration.collectAsStateWithLifecycle()
+    val raUser by vm.raUser.collectAsStateWithLifecycle()
+    val raGames by vm.raGames.collectAsStateWithLifecycle()
+    // RetroAchievements, once the user signed in.
+    val achievementsActions = remember(raUser) {
+        if (raUser != null) AchievementsActions(load = vm::gameAchievements, supports = vm::supportsAchievements) else null
+    }
 
     // Descriptions and videos, once this build can use ScreenScraper and the user has signed in. The
     // Retro theme shows them as you browse; both themes show them in the game info.
     val detailsActions = remember(screenScraperUser) {
         if (vm.screenScraperAvailable && screenScraperUser != null) {
-            DetailsActions(details = vm::gameDetails, video = vm::gameVideo)
+            DetailsActions(details = vm::gameDetails, video = vm::gameVideo, media = vm::gameMedia)
         } else {
             null
         }
     }
+    // Manuals and the pictures of box and disc; manuals the user has work without ScreenScraper.
+    val caseActions = remember { CaseActions(hasManual = vm::hasManual, manual = vm::gameManual, cachedMedia = vm::cachedGameMedia) }
 
     // The image behind the games: the one in focus (reported by the games view), or the first one
     // there is, so the Apps page and the previews in Settings and Setup have something to show.
@@ -143,6 +155,11 @@ fun SunsetRoot(vm: MainViewModel = viewModel()) {
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { vm.onResume() }
     LaunchedEffect(Unit) { vm.messages.collect { snackbar.showSnackbar(it) } }
 
+    // Home, while Sunset is the home app: back to the games view. The games screens close their
+    // own overlays on the same count. The setup isn't left this way (it shows until it is done).
+    val homePresses by vm.homePresses.collectAsStateWithLifecycle()
+    LaunchedEffect(homePresses) { if (homePresses > 0) screen = Screen.Games }
+
     // This app can be the home screen, so "back" must never close it.
     BackHandler { if (screen != Screen.Games) screen = Screen.Games }
 
@@ -182,6 +199,7 @@ fun SunsetRoot(vm: MainViewModel = viewModel()) {
     val launchDelay = if (appTheme == AppTheme.RETRO) 650L else 300L
     fun launchWithAnimation(game: Game) {
         if (launching) return
+        Feedback.play(Cue.LAUNCH)
         launchingGame = game
         launching = true
         scope.launch {
@@ -273,6 +291,10 @@ fun SunsetRoot(vm: MainViewModel = viewModel()) {
                         onRemoveShortcut = vm::removeShortcut,
                         details = detailsActions,
                         emulatorChoices = choices,
+                        homePresses = homePresses,
+                        achievements = achievementsActions,
+                        raGames = raGames,
+                        case = caseActions,
                     ) else GamesScreen(
                         games = inGames,
                         hasAccess = hasAccess,
@@ -307,6 +329,7 @@ fun SunsetRoot(vm: MainViewModel = viewModel()) {
                         onOpenSettings = { screen = Screen.Settings },
                         onRequestAccess = requestAccess,
                         onPickFolder = pickFolder,
+                        homePresses = homePresses,
                     )
                     Screen.Apps -> AppsScreen(
                         apps = appEntries,
@@ -422,11 +445,26 @@ fun SunsetRoot(vm: MainViewModel = viewModel()) {
                         savedDetails = savedDetails,
                         onRefreshSavedDetails = vm::refreshSavedDetails,
                         onClearSavedDetails = vm::clearSavedDetails,
+                        sounds = sounds,
+                        onSounds = vm::setSounds,
+                        soundVolume = soundVolume,
+                        onSoundVolume = vm::setSoundVolume,
+                        vibration = vibration,
+                        onVibration = vm::setVibration,
+                        raUser = raUser,
+                        onSetRaAccount = vm::setRetroAchievementsAccount,
                     )
                 }
             }
-            if (LocalRetro.current) RetroLaunchOverlay(active = launching, game = launchingGame)
-            else LaunchOverlay(active = launching)
+            if (LocalRetro.current) {
+                RetroLaunchOverlay(
+                    active = launching,
+                    game = launchingGame,
+                    discPhoto = { caseActions.cachedMedia(it, GameMedia.DISC) },
+                )
+            } else {
+                LaunchOverlay(active = launching)
+            }
             BootCurtain(visible = !coversReady)
             SnackbarHost(
                 snackbar,

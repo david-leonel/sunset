@@ -63,6 +63,13 @@ app/src/main/kotlin/io/github/davidleonel/sunset/
     Backup.kt              ZIP backup (backup.json + artwork files) and restore
     StorageAccess.kt       "All files access" check, folder-picker URI to real path
     HomeApp.kt             "Is Sunset the default home app?"
+    SystemStatus.kt        Battery, Wi-Fi, mobile, Bluetooth, airplane, Do not disturb and VPN, read without permission prompts
+    SystemControls.kt      What the status panel changes (volume, brightness, Do not disturb) and Android's pages for the rest
+    SunsetNotifications.kt Notification listener for the status panel (once the user allows notification access)
+    PlayTracker.kt         Play time: times a launch until Sunset is back, in uptime; formatPlayTime
+    RaHash.kt              RetroAchievements' file hashes (rcheevos rules) for cartridge systems, DS and arcade; console ids
+    RetroAchievements.kt   ra_games table, RetroAchievements web API client, achievements and progress models
+    RetroAchievementsRepository.kt  Matching (hash, then name) with weekly console lists, progress with a 30-minute cache
     DebugLog.kt            In-memory log (120 lines) for "Copy debug info"
     MenuStyle.kt, AppTheme.kt, SortOrder.kt, BackgroundOptions.kt, ShortcutIcons.kt, AppInfo.kt   Small enums / helpers
 ScreenScraper.kt       ScreenScraper API v2 client: lookup by checksums or name, parsing, error messages
@@ -93,6 +100,12 @@ RetroTv.kt             Pixel-art TV that plays a game's video (MediaPlayer on a 
 GameInfoOverlay.kt     Groups: everything about one game (case or video, details, library facts), opened by holding it
 LaunchAnimation.kt     Retro launch: the case lifts off, a pixel dissolve covers the screen, title and loading bar
 SearchOverlay.kt       Groups: the search that drops down from the top bar, and the matching (searchForm, searchGames)
+StatusPanel.kt         Groups: hides the status bar; the status button and the panel that replaces it (StatusPanelState: its D-pad)
+Feedback.kt            Menu sounds (made in code: pulse waves for Retro, sine ticks for Modern) and vibration, hooked to every key
+Achievements.kt        RetroAchievements in the UI: AchievementsActions, the game info's tab, the bottom info bar's count
+CaseArt.kt             The disc / cartridge / card of each console (pixel-drawn or ScreenScraper's), the back of the box
+ConsoleIcons.kt        Pixel icons of each console, for Retro's console headings and bottom info bar
+ManualViewer.kt        A game's PDF manual over the screen (PdfRenderer), with ManualState for the D-pad
 DetailsActions.kt      Hands the ScreenScraper lookups to the Groups screen
 RetroBackground.kt     Retro versions of the drawn backgrounds (dithered sky, pixel waves, pixel desktop)
     AppsIcon.kt, ArtworkActions.kt   Icon vector, action bundle for dialogs
@@ -106,13 +119,17 @@ RetroBackground.kt     Retro versions of the drawn backgrounds (dithered sky, pi
 
 1. `SunsetApplication` creates the Room database (`sunset.db`) and `Prefs` lazily. It also replaces the StrictMode VM
    policy with an empty one, so the app can send `file://` URIs to other apps without Android throwing
-   `FileUriExposedException`.
+   `FileUriExposedException`, and starts `Feedback`, which writes its sounds to `cacheDir/sfx` once.
 2. `MainActivity` is `singleTask` and registered for both `LAUNCHER` and `HOME`, so it can be the device's home
    screen. It renders `SunsetTheme { SunsetRoot() }`.
 3. `MainViewModel` starts four jobs on creation: refresh system state (file permission, default-home status, which
    emulators are installed), scan ROMs, sync installed apps, and fetch missing artwork.
 4. Every time the launcher comes back to the foreground (`ON_RESUME`) it repeats those, but only rescans ROMs if the
-   last scan is older than 30 seconds.
+   last scan is older than 30 seconds. It first ends the play session of the game it started, if any (4.5).
+5. `MainActivity` is `singleTask`, so pressing Home while Sunset is the home app calls `onNewIntent` with
+   `CATEGORY_HOME`. That increments `MainViewModel.homePresses`; `SunsetRoot` goes back to the games view on it and
+   the games screens close their overlays (menus, search, game info, manual, status panel, dialogs). A count
+   rather than an event, so a press that arrives while the screens aren't collecting is still seen.
 
 ### 4.2 Data model
 
@@ -126,6 +143,13 @@ Everything shown in the launcher is one row in the Room table `games`:
 | `artworkUri`, `heroUri` | `file://` paths to images in the app's private storage |
 | `inGames`, `hidden` | Shown in the games view (true) or on the Apps page; hidden from the Apps page |
 | `favorite`, `emulatorId`, `lastPlayed`, `addedAt` | Favorites, per-game emulator, sorting data |
+| `playTimeMs`, `playCount` | Play time and the number of timed sessions (4.5), for the game info and "Most played" |
+
+Rows are changed with targeted queries (`setPlacement`, `addPlayTime`, `setTitle`, ...) rather than by writing a
+whole `Game` back, because the copy a screen holds may be older than the row (a play session may have ended since).
+
+Two tables hang off a game and go with it (foreign key, cascade): `game_details` (ScreenScraper, 4.6.1) and
+`ra_games` (RetroAchievements, 4.6.2). Database versions are listed in `AppDatabase.kt`; version 7 is the current one.
 
 Collections use two more tables: `collections` (id, unique name, created time) and `collection_entries` (collection id,
 game id, added time). A game can be in any number of collections. Both foreign keys cascade, so deleting a collection
@@ -182,8 +206,13 @@ frontends also rely on.
 
    It sets component, action, data and extras, adds `NEW_TASK | CLEAR_TASK`, and grants read permission when a
    `{safuri}` is sent. Emulators with no known launch method (`opensOnly`) are simply opened.
-5. On success `lastPlayed` is updated. Failures show a snackbar and go to the debug log. The overlay clears when the
-   launcher stops (the game took over) or after 2.5 seconds.
+5. On success `lastPlayed` is updated and a play session starts. Failures show a snackbar and go to the debug log.
+   The overlay clears when the launcher stops (the game took over) or after 2.5 seconds.
+6. **Play time** (`PlayTracker`): the session (game id, `SystemClock.uptimeMillis()`, Android's boot count) is saved
+   in its own preferences file, so it survives Android ending the launcher during the game. The next `onResume`
+   ends it: the uptime difference is the length, which leaves out deep sleep (a paused game with the screen off).
+   A different boot count drops the session, and so does anything under 30 seconds. `GameDao.addPlayTime` adds it
+   to the game's row. Apps and shortcuts started from Sunset are timed the same way.
 
 ### 4.6 Artwork
 
@@ -216,10 +245,46 @@ frontends also rely on.
   rejected, daily quota, API closed) stop lookups until the account changes; passing ones (no network, busy) make
   that game wait a minute. Errors show in the bottom box. Videos are capped at 1 GB, least recently played first out.
 - A game without artwork also gets ScreenScraper's `box-2D` cover (as an automatic `auto_` cover).
+- **Box, disc and manual:** the lookup also stores the URLs of `box-2D-back`, `support-2D` and `manuel`.
+  `GameDetailsRepository.media` downloads the back cover when the game info opens and the disc when a game has been
+  in focus (so the launch animation, which can't wait, finds it with `cachedMedia`), to `cacheDir/media`.
+  `manual` returns a PDF the user has first (beside the ROM, in a `manuals` folder beside it, or in
+  `ES-DE/downloaded_media/<system>/manuals`), else downloads ScreenScraper's to `cacheDir/manuals` (kept only if it
+  starts with `%PDF`; 300 MB at most, least recently opened first out). All downloads share one `fetch` that
+  checks the content type and size, under the same one-request-at-a-time lock. `CaseActions` hands manuals and
+  cached pictures to the screens; manuals the user has work without ScreenScraper.
+- The manual viewer renders one page at a time with `PdfRenderer` at the size it is shown (fit the page, or the
+  screen's width when zoomed, up to three screens tall), behind a lock since `PdfRenderer` allows one open page.
+
+### 4.6.2 RetroAchievements
+
+- The user's name and web API key (`ra_user`, `ra_key`; kept on restore and left out of backups like the other
+  secrets) are checked with `API_GetUserProfile` before they are saved. `RetroAchievementsClient` only reads.
+- **Matching** (`RetroAchievementsRepository.match`, once per game): `API_GetGameList` with hashes for the game's
+  console, saved to `filesDir/retroachievements/games_<console>.json` and used for a week (the API docs ask for
+  aggressive caching). `RaHash` hashes the file as rcheevos does: whole-file MD5 for most cartridge systems, less
+  the iNES header (NES), less a 512-byte copier header when the size says there is one (SNES, PC Engine), in
+  big-endian byte order (N64), header + ARM9 + ARM7 + icon (DS), the file name without extension (arcade), and the
+  entry inside a ZIP. Disc systems, 7-Zip and unlisted hashes fall back to the name: both titles are reduced by
+  `normalizeTitle` (no accents, tags, articles or punctuation), hacks (`~Hack~`) lose to the real game and subsets
+  never match. The result goes to `ra_games` with `matchedBy` ("hash" / "title"); misses are retried after a week.
+  A rename deletes the row unless it was matched by hash.
+- **Progress:** `API_GetGameInfoAndUserProgress`, kept in memory for 30 minutes and dropped for a game when its
+  play session ends. The counts are also saved in `ra_games`, which `MainViewModel.raGames` observes for the
+  bottom info bar. Lookups are shared per game and run one at a time in the ViewModel's scope; a refused key
+  blocks them until the account changes, anything else makes that game wait a minute.
+- Groups reads a game's progress 1.2 s after it gets the focus; the game info reads it when it opens.
+  `AchievementsActions` is null until the user signs in, which hides the tab and the count.
+- Badges and icons come from `media.retroachievements.org` (`BuildConfig.RA_MEDIA_BASE`) through Coil, unfiltered in
+  Retro. Debug builds can point `retroachievements.apibase` and `retroachievements.mediabase` at a stand-in server.
 - **Game info** (`GameInfoOverlay`, both themes): opened in Groups by a long press or by holding the confirm button.
   The confirm button therefore launches on key up: key down starts a 450 ms timer (`HeldButton`), which opens the
   info if it runs out; key up before that launches. Repeats are ignored, and any other button cancels the hold. The
-  overlay's keys (A play, X edit, Y favorite, up / down scroll, B close) are handled in `GroupsScreen`'s key handler.
+  overlay's keys (A play, X edit, Y favorite, up / down scroll, left / right turn the case, L1 / R1 tabs, Select
+  manual, B close) are handled in `GroupsScreen`'s key handler. The case turns with `GameBox3D`'s `back`: seen from
+  behind, a case is the same box turned 180 degrees less, so past 90 degrees it draws the back where the front was
+  and swaps the spine and the open edge (Modern flips a flat card). The back is ScreenScraper's scan, or
+  `BackCover` prints one.
   It asks `DetailsActions` for the details and video itself, so it works in the Modern theme too, where nothing
   is fetched while browsing.
 - Testing: debug builds can point `screenscraper.apibase` at a stand-in server reached with `adb reverse`; a debug-only
@@ -238,7 +303,8 @@ frontends also rely on.
   - *Groups:* its own screen (`GroupsScreen`). A `VerticalPager` with one full-height page per console, each holding a
     carousel-style `HorizontalPager` (the selected game in the middle; with 7+ games it loops over a million virtual pages,
     starting in the middle, `LOOP_MIN_GAMES` / `LOOP_PAGES`), between a top bar and a bottom bar that don't scroll
-    (`GameInfoBar`: the console and the selected game's title; not shown in the Android view). The
+    (the bottom info bar, `BottomInfoBar`: the console and the selected game's title, or "Android" and the focused
+    app, plus the status button at the right). The
     vertical pager decides which console has the focus, so the D-pad and a swipe agree. The carousels' states are held
     by the screen, so the D-pad drives the console in focus and every console keeps its place. Each console's header collapses
     it and holds its own sort order; both are saved in `Prefs` (`collapsedGroups`, `groupSorts`). Menus (views, sort
@@ -254,6 +320,24 @@ frontends also rely on.
     row (`searchSelected`, -1 for the field) is driven by `GroupsScreen`'s key handler. "Go to" switches the view
     (Recomps for recomps, Android for apps), then `goToGameId` waits for that view's consoles and scrolls the
     vertical pager and the console's carousel to the game.
+  - *Status (Groups):* `HideStatusBar` hides Android's status bar while `GroupsScreen` is on screen
+    (`WindowInsetsControllerCompat`, `BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE`, so a swipe from the top still shows it
+    for a moment) and shows it again when the screen leaves, so Settings keeps it. Its place is taken by the status
+    button at the right of the bottom info bar: a battery glyph with a bolt while charging, red at 15% or less.
+    The button opens `StatusPanel`, which rises from it (`Modifier.risingFrom`, right edges aligned, no taller than
+    the room above the button): the clock and date, then a scrolling list of lines (battery, volume, brightness,
+    Wi-Fi, mobile only with telephony, Bluetooth, airplane mode, Do not disturb, VPN while on, Android's settings)
+    and the notifications. `StatusPanelState` holds the selected line and takes the keys from `GroupsScreen`:
+    left / right set volume (`AudioManager`, no permission) and brightness (`Settings.System`, needs "Modify system
+    settings", and turns adaptive brightness off), A toggles Do not disturb (needs "Do Not Disturb access") or opens
+    Android's panel or page for the rest, since apps can't switch Wi-Fi, Bluetooth or airplane mode since Android
+    10 (`SystemControls`). Without a permission, A opens the page that grants it. `rememberSystemStatus` reads
+    `SystemStatusReader` every 15 s, every second while the panel is open, again at once after a change, and never
+    while a game covers the launcher. The Wi-Fi network's name (which needs location) isn't shown.
+  - *Notifications:* `SunsetNotifications` is a `NotificationListenerService` that only runs once the user turns on
+    notification access. It keeps the active, non-ongoing, non-summary notifications in a `StateFlow` (app name
+    from the notification's own app info, title, text, time); A sends the notification's content intent (allowed to
+    start an activity, since Sunset is in front), X cancels it. Nothing is stored.
 - **Edit dialog:** rename, favorite, collections (tick boxes plus "New collection"), per-game emulator, find artwork
   online / pick local image / remove, move back to Apps, uninstall. While a collection's pill is selected, the dialog
   offers "Remove from <collection>" and leaves that collection out of the tick-box list.
@@ -267,10 +351,22 @@ frontends also rely on.
   launch, X/Y to edit, L1/R1 to change platform, L2/R2 to jump a letter (A-Z sort) or ten games, Start/Menu for
   Settings, Select for Apps, Down/Up between tiles and dock. `GroupsScreen` works the same way, with Up/Down
   between consoles and Up from the first console onto the top bar, where Left/Right move between the view menu,
-  Search and Settings (`barItem`, reset to the view menu whenever the D-pad leaves the bar). Its menu is drawn inside the screen
+  Search and Settings (`barItem`, reset to the view menu whenever the D-pad leaves the bar). Down from the last
+  console (or the Android view's last row of apps) focuses the status button (`bottomFocus`); there A opens or closes
+  the panel (`statusOpen`), up or B goes back, and the other keys are swallowed. Its menu is drawn inside the screen
   rather than as a popup, so the same handler (and the A/B swap) drives it.
 - Everywhere else, `MainActivity` turns the confirm button into `DPAD_CENTER` (so Compose clicks the focused item) and
   the back button into a system back press.
+- **Sounds and vibration** (`Feedback`): `MainActivity.dispatchKeyEvent` calls `beginKey` before a key reaches the
+  screens and `endKey` after; a key that was handled gets its kind's cue (D-pad: move, L / R: page, confirm / X / Y:
+  select, back, Start / Select: open). A screen that knows better plays its own cue (`Feedback.play`, a different
+  console, the status panel's toggles, the launch jingle) or none (`Feedback.silent`, for keys it swallows) while
+  it handles the key, which replaces the default. Only the outer key counts, so the `DPAD_CENTER` that the confirm
+  button becomes doesn't sound twice, and held directions are limited to one blip per 45 ms. The sounds are
+  synthesized once (44.1 kHz mono: pulse waves of 12.5, 25 and 50% duty for Retro, sines and triangles for Modern,
+  each note with a short fade at both ends) into WAV files that a `SoundPool` plays on the media stream
+  (`USAGE_GAME`); the launch jingle stops the blip before it. Vibration uses the predefined tick, click and heavy
+  click effects (API 29+) or short one-shots.
 
 ### 4.9 Backgrounds and visual effects
 
@@ -286,7 +382,12 @@ frontends also rely on.
   each step copies them and adds the rays (one turn per 45 s), the swaying reflection and the glints. Two bitmaps
   are used in turn, so the one on screen is never the one being drawn. The pixel desktop is stars plus drifting
   windows made of plain rectangles.
-  The animation clock steps 15 times a second and only a new step invalidates the drawing, so it redraws at 15 fps.
+  The animation clock (`rememberRetroTick`, `LocalRetroTick`) is a timer, not a frame animation: it wakes up 15
+  times a second from the uptime (so motion carries on where it would be), and the background and the swaying
+  case read it, so the screen redraws at 15 fps instead of every display frame. On the emulator this took Sunset's
+  idle CPU with a case in focus from about 93% of a core to about 30-45%. The timers run through
+  `LaunchedWhileStarted` (`repeatOnLifecycle(STARTED)`), so they stop while a game covers the launcher (measured: no
+  CPU at all then). The "Animations" setting (`LocalAnimations`) stops the clock and holds the case still.
   A linen texture (`PaperTexture`, a 96 px tile generated once) lies over it. "Game artwork" draws its small blurred
   bitmap without filtering (big pixels).
 
@@ -309,7 +410,11 @@ frontends also rely on.
   shared `LaunchStage` (`onGloballyPositioned`, a plain field so it never recomposes). On launch a copy of the case
   flies from there to the middle (spring, keyframed tilt) and the carousel hides its own case (`LaunchStage.flying`,
   read in a layer). A pixel dissolve (12 dp squares, ordered by distance from the case plus a 4x4 Bayer term) covers
-  the screen in deep teal. The emulator is started after 650 ms instead of 300 ms, so the flight is seen. When the
+  the screen in deep teal. When the case has landed, its disc slides out of its right side and turns with the
+  theme's clock (the case moves left to keep both centred), or a cartridge or game card rises out of its top
+  (`mediaShape` per console). It is ScreenScraper's `support-2D` picture if one was downloaded, otherwise
+  `GameMediaPiece` draws it in 36-56 cells from the cover: a silver-rimmed disc with the cover as its label and a
+  glint, or a cartridge in the console's plastic with notched corners and grip ridges, or a card with contacts. The emulator is started after 650 ms instead of 300 ms, so the flight is seen. When the
   launch ends (the game took over, or it failed) everything runs in reverse; after a real launch that happens when
   Sunset is shown again, so returning from a game drops the case back into the carousel. Modern keeps its circle wipe.
 - Focus animation: `focusBrackets` draws four pixel corner brackets outside the focused item. They move in and out
@@ -318,6 +423,9 @@ frontends also rely on.
 - Loaders, after retro loaders on [Uiverse](https://uiverse.io/loaders): `RetroLoader` (blocks marching through a
   track, like the Windows XP boot screen; scanning), `RetroHourglass` plus `RetroTypewriter` (start-up curtain,
   artwork search) and `RetroSegments` (a battery-style bar; the launch overlay).
+- Console icons (`ConsoleIcons`): one pixel silhouette per console (a shared one for the recomp apps, a robot for
+  Android), drawn at one cell size so they read as a set, in the console headings (3 dp cells) and the bottom info
+  bar's tag (2 dp).
 - The Modern branch sets its own typography, shapes and `LocalRetro = false`, so a Modern preview inside Retro (the
   setup's theme page) doesn't inherit the pixel look.
 
@@ -330,8 +438,9 @@ frontends also rely on.
 
 ### 4.11 Backup and restore
 
-- One ZIP: `backup.json` (all settings except the API key and the "tried" lists, every library row, and every
-  collection with its game ids) and the artwork files.
+- One ZIP: `backup.json` (all settings except the API key, the ScreenScraper and RetroAchievements accounts and the
+  "tried" lists, every library row with its play time, and every collection with its game ids) and the artwork
+  files. ScreenScraper details and RetroAchievements matches aren't in it; they are looked up again.
 - Restore replaces settings, then replaces the library and collections inside a database transaction (entries that
   point at a missing game or collection are skipped), and deletes artwork the backup doesn't use. ZIP entry names are reduced to plain file names, so a crafted ZIP can't write elsewhere.
 - Folder permissions can't be backed up (Android ties them to the install), so ROM folders must be picked again after a
@@ -381,7 +490,7 @@ frontends also rely on.
 | # | Problem |
 |---|---|
 | L1 | All UI text is hard-coded in Kotlin, so no translations. |
-| L2 | No `onNewIntent` handling: pressing Home while in Settings doesn't return to the games view, as launchers usually do. |
+| L2 | ~~No `onNewIntent` handling~~ Done: Home returns to the games view (4.1). |
 | L3 | "Set as home app" opens the system settings page instead of the `RoleManager` dialog (Android 10+). |
 | L4 | Restore writes settings before the database; if the database step fails, you get new settings with the old library. |
 | L5 | The build prints about 40 warnings: deprecated Compose `ListItem` and `Slider` overloads, and unused `runCatching` results. |
@@ -463,36 +572,40 @@ Next steps, in priority order (the first two decide whether games launch):
    remapping, and gives every screen the same focus behavior.
 10. **Quality:** unit tests (title cleaning, emulator choice, intent building), Room migration tests, Compose UI tests
     for navigation, CI (GitHub Actions), release signing and R8, UI text in `strings.xml`, clear the build warnings.
-11. **Launcher behavior:** `RoleManager` for "set as home", `onNewIntent` so Home returns to the games view.
+11. **Launcher behavior:** `RoleManager` for "set as home". (`onNewIntent`, so Home returns to the games view, is done.)
 
 ---
 
 ## 8. Feature ideas
 
+Done since this list was written: search (Groups), the game details page (game info), play time, RetroAchievements,
+the status panel with quick settings, menu sounds and vibration, manuals, back covers and discs.
+
 **Library**
-- Search with a gamepad-friendly on-screen keyboard.
+- A gamepad-friendly on-screen keyboard for search.
 - A "Continue playing" row, filters (genre, unplayed, favorites).
 - Collections: custom order inside a collection (for example by release), cover art for the collection itself.
 - Duplicate and multi-disc merging, region preference.
 
 **Metadata**
-- Game details page: description, year, genre, players, screenshots, video snaps.
-- Import ES-DE `gamelist.xml` and its downloaded media folder.
+- Screenshots in the game info.
+- Import ES-DE `gamelist.xml` and its downloaded media folder (manuals there are already used).
+- RetroAchievements hashing for disc systems (PlayStation, PSP, Saturn, Dreamcast, GameCube), which are matched by
+  name for now.
 
 **Launching**
 - More systems with tested commands: 3DS, Wii U, PS3, Xbox, Windows/Steam games via Winlator or GameNative.
 - Per-game RetroArch core, launch profiles, a "test launch" screen.
 
 **Play tracking**
-- Play time and session count (time between launch and return; optionally Android's usage stats for accuracy).
-- RetroAchievements profile and progress.
+- Optionally Android's usage stats, for play time that also counts games resumed from the recent apps.
+- A RetroAchievements profile page (recent unlocks, points).
 
 **Look and feel**
-- Theme packs (JSON + images), per-platform logos, colors and backgrounds.
-- Navigation sounds and haptics, background music, screensaver / attract mode.
+- Theme packs (JSON + images), per-platform colors and backgrounds.
+- Background music, screensaver / attract mode.
 
 **Device**
-- Quick panel: Wi-Fi, brightness, volume, battery.
 - A layout for HDMI / TV output.
 
 **Data and family**

@@ -1,7 +1,12 @@
 package io.github.davidleonel.sunset.ui
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -104,7 +109,9 @@ import io.github.davidleonel.sunset.data.Emulators
 import java.io.File
 import io.github.davidleonel.sunset.data.Game
 import io.github.davidleonel.sunset.data.GameKind
+import io.github.davidleonel.sunset.data.GameMedia
 import io.github.davidleonel.sunset.data.Platforms
+import io.github.davidleonel.sunset.data.RaGame
 import io.github.davidleonel.sunset.data.RomRoot
 import io.github.davidleonel.sunset.data.SortOrder
 import kotlin.math.absoluteValue
@@ -187,6 +194,16 @@ private fun pageOfIndex(page: Int, gameCount: Int, index: Int): Int =
 /** How long a game stays in focus before its description and video are fetched, so scrolling past costs nothing. */
 private const val DETAILS_DELAY_MS = 700L
 
+/** A game stays in focus this long before its RetroAchievements progress is read. */
+private const val ACHIEVEMENTS_DELAY_MS = 1200L
+
+/** The game info's tabs. */
+private const val INFO_ABOUT = 0
+private const val INFO_ACHIEVEMENTS = 1
+
+/** Stands in when the screen wasn't given [CaseActions] (previews): no manuals, no pictures. */
+private val NO_CASE_ACTIONS = CaseActions(hasManual = { false }, manual = { null }, cachedMedia = { _, _ -> null })
+
 /** What starts [game]: its own emulator, the platform's from Settings, the first installed one, or an app. */
 private fun playsWith(game: Game, choices: Map<String, String>, installed: Set<String>): String {
     if (game.kind != GameKind.ROM) return "Android app"
@@ -222,14 +239,14 @@ private class HeldButton {
 /** One row of a pop-up menu. */
 private data class MenuEntry(val label: String, val checked: Boolean, val onPick: () -> Unit)
 
-/** The control a pop-up menu belongs to: its left edge, top and bottom, in pixels. */
-private data class MenuAnchor(val x: Int, val top: Int, val bottom: Int) {
-    fun relativeTo(origin: IntOffset) = MenuAnchor(x - origin.x, top - origin.y, bottom - origin.y)
+/** The control a pop-up menu belongs to: its left edge, top and bottom (and right edge), in pixels. */
+private data class MenuAnchor(val x: Int, val top: Int, val bottom: Int, val right: Int = x) {
+    fun relativeTo(origin: IntOffset) = MenuAnchor(x - origin.x, top - origin.y, bottom - origin.y, right - origin.x)
 }
 
 private fun LayoutCoordinates.toAnchor(): MenuAnchor {
     val bounds = boundsInRoot()
-    return MenuAnchor(bounds.left.roundToInt(), bounds.top.roundToInt(), bounds.bottom.roundToInt())
+    return MenuAnchor(bounds.left.roundToInt(), bounds.top.roundToInt(), bounds.bottom.roundToInt(), bounds.right.roundToInt())
 }
 
 /** An open pop-up menu, with its anchor in this screen's own coordinates. */
@@ -300,6 +317,14 @@ fun GroupsScreen(
     details: DetailsActions? = null,
     /** The emulator picked per platform in Settings, for "plays with" in the game info. */
     emulatorChoices: Map<String, String> = emptyMap(),
+    /** Counts Home presses: each one closes whatever is open, as on other launchers. */
+    homePresses: Int = 0,
+    /** RetroAchievements, once the user signed in; null otherwise. */
+    achievements: AchievementsActions? = null,
+    /** Manuals and the pictures of box and disc. */
+    case: CaseActions? = null,
+    /** The progress last read for each matched game, by game id. */
+    raGames: Map<Long, RaGame> = emptyMap(),
 ) {
     val focus = remember { FocusRequester() }
     val scope = rememberCoroutineScope()
@@ -314,6 +339,21 @@ fun GroupsScreen(
     var barItem by remember { mutableIntStateOf(BAR_VIEW) }
     // Coming up to the bar always starts at the view menu.
     LaunchedEffect(barFocus) { if (!barFocus) barItem = BAR_VIEW }
+
+    // Android's status bar is hidden here: the status button at the right of the bottom info bar
+    // shows the same things. [bottomFocus]: the D-pad is on that button (down from the last console
+    // or the last row of apps); [statusOpen]: its panel is showing.
+    HideStatusBar()
+    var bottomFocus by remember { mutableStateOf(false) }
+    var statusOpen by remember { mutableStateOf(false) }
+    var statusAnchor by remember { mutableStateOf(MenuAnchor(0, 0, 0)) }
+    val statusPanel = rememberStatusPanelState()
+    val systemStatus = rememberSystemStatus(often = statusOpen, refresh = statusPanel.changes)
+    LaunchedEffect(statusOpen) { if (statusOpen) statusPanel.reset() }
+    LaunchedEffect(view) {
+        bottomFocus = false
+        statusOpen = false
+    }
 
     // The search overlay: what is typed, and the highlighted result (-1 while the field has the focus).
     var searchOpen by remember { mutableStateOf(false) }
@@ -419,6 +459,15 @@ fun GroupsScreen(
     fun onFirstAppRow(): Boolean =
         appsGridState.layoutInfo.visibleItemsInfo.firstOrNull { it.index == focusedAppIndex }?.row == 0
 
+    // The focused app is in the grid's last row, so down leaves the grid for the status button.
+    fun onLastAppRow(): Boolean {
+        val visible = appsGridState.layoutInfo.visibleItemsInfo
+        val lastRow = visible.firstOrNull { it.index == apps.lastIndex }?.row ?: return false
+        return visible.firstOrNull { it.index == focusedAppIndex }?.row == lastRow
+    }
+    // In the grid's order, for the bottom info bar's title.
+    val sortedApps = remember(apps) { apps.sortedBy { it.title.lowercase() } }
+
     // Keep keyboard / gamepad focus on the screen so the D-pad works without touching anything. The
     // Android view puts it on its first app instead.
     LaunchedEffect(editing, view, searchOpen) {
@@ -481,11 +530,44 @@ fun GroupsScreen(
         detailsWaiting = false
         val found = result.details?.takeIf { it.found } ?: return@LaunchedEffect
         video = actions.video(game, found)
+        // The disc, downloaded now so the launch animation finds it if this game is started.
+        val _ = actions.media(game, found, GameMedia.DISC)
     }
-    // The game info overlay, opened by holding a game: which game, and how far its description is scrolled.
+    // RetroAchievements: a game that stays in focus has its progress read (or matched, the first
+    // time), so the bottom info bar can show it. Saved progress shows at once.
+    LaunchedEffect(current?.id, achievements) {
+        val game = current ?: return@LaunchedEffect
+        val actions = achievements?.takeIf { it.supports(game) } ?: return@LaunchedEffect
+        delay(ACHIEVEMENTS_DELAY_MS)
+        // Read for the saved counts that the bottom info bar observes; the result itself isn't needed here.
+        val _ = actions.load(game, false)
+    }
+    // The game info overlay, opened by holding a game: which game, which tab (About, Achievements)
+    // and how far that tab is scrolled.
     var infoGameId by remember { mutableStateOf<Long?>(null) }
     val infoGame = infoGameId?.let { id -> all.firstOrNull { it.id == id } }
-    val infoScroll = remember(infoGameId) { ScrollState(0) }
+    var infoTab by remember(infoGameId) { mutableIntStateOf(INFO_ABOUT) }
+    val infoScroll = remember(infoGameId, infoTab) { ScrollState(0) }
+    val infoTabs = infoGame != null && achievements?.supports(infoGame) == true
+    // The case in the game info, turned around to show its back.
+    var infoTurned by remember(infoGameId) { mutableStateOf(false) }
+    // The manual open over the game info (Select there), and whether it is still downloading.
+    var manualFile by remember { mutableStateOf<File?>(null) }
+    var manualLoading by remember { mutableStateOf(false) }
+    val manualState = remember(manualFile) { ManualState() }
+    fun openManual(game: Game) {
+        if (manualLoading) return
+        manualLoading = true
+        scope.launch {
+            val file = case?.manual?.invoke(game)
+            manualLoading = false
+            if (file == null) Feedback.play(Cue.ERROR) else {
+                Feedback.play(Cue.OPEN)
+                manualFile = file
+            }
+        }
+    }
+    LaunchedEffect(infoGameId) { if (infoGameId == null) manualFile = null }
     // Holding the confirm button: a short press plays, a long one opens the game info instead.
     val hold = remember { HeldButton() }
 
@@ -493,7 +575,7 @@ fun GroupsScreen(
     // the game info, which plays the video itself).
     val carouselMoving = rowPager.isScrollInProgress ||
         (currentGroup?.let { pagerFor(it.id).isScrollInProgress } == true)
-    val tvVideo = video.takeIf { !carouselMoving && !barFocus && infoGame == null && !searchOpen }
+    val tvVideo = video.takeIf { !carouselMoving && !barFocus && !bottomFocus && infoGame == null && !searchOpen }
 
     // The blurred artwork background follows the selected game.
     val focusedArt = current?.let { it.heroUri ?: it.artworkUri }
@@ -508,7 +590,28 @@ fun GroupsScreen(
     }
     BackHandler(enabled = menu != null) { menu = null }
     BackHandler(enabled = infoGame != null) { infoGameId = null }
+    // Declared after the game info's, so it comes first: B closes the manual before the game info.
+    BackHandler(enabled = manualFile != null) { manualFile = null }
     BackHandler(enabled = searchOpen) { searchOpen = false }
+    // From the status button back up to the games (or apps); with the panel open, close it first.
+    BackHandler(enabled = bottomFocus && !statusOpen) {
+        bottomFocus = false
+        if (showingApps && !appsFocused) scope.launch { focusFirstApp() }
+    }
+    BackHandler(enabled = statusOpen) { statusOpen = false }
+
+    // Home closes everything that is open and puts the D-pad back on the games.
+    LaunchedEffect(homePresses) {
+        if (homePresses == 0) return@LaunchedEffect
+        menu = null
+        manualFile = null
+        infoGameId = null
+        searchOpen = false
+        statusOpen = false
+        bottomFocus = false
+        barFocus = false
+        editing = null
+    }
 
     // L2 / R2 badge, as in the other menu styles.
     var jumpLabel by remember { mutableStateOf<String?>(null) }
@@ -523,6 +626,7 @@ fun GroupsScreen(
     // Read through State, so the reference handed to the rows never holds an old pager or list.
     fun focusGroup(group: GameGroup) {
         barFocus = false
+        bottomFocus = false
         val pager = rowPagerState.value
         val index = groupsState.value.indexOfFirst { it.id == group.id }
         if (index >= 0 && index != pager.targetPage) scope.launch { pager.animateScrollToPage(index) }
@@ -698,23 +802,51 @@ fun GroupsScreen(
                         Key.ButtonX -> { if (!inField) results.getOrNull(searchSelected)?.let(::goToFromSearch); true }
                         back, Key.Back, Key.Escape -> false
                         // In the field the cursor moves; in the list there is nowhere to go sideways.
-                        Key.DirectionLeft, Key.DirectionRight -> !inField
-                        Key.ButtonY, Key.ButtonL1, Key.ButtonR1, Key.ButtonL2, Key.ButtonR2, Key.ButtonStart, Key.ButtonSelect -> true
+                        Key.DirectionLeft, Key.DirectionRight -> { if (!inField) Feedback.silent(); !inField }
+                        Key.ButtonY, Key.ButtonL1, Key.ButtonR1, Key.ButtonL2, Key.ButtonR2, Key.ButtonStart, Key.ButtonSelect -> {
+                            Feedback.silent()
+                            true
+                        }
                         else -> false
                     }
                 }
 
-                // The game info: A plays, X edits, Y favorites, up / down scroll, B closes (BackHandler).
+                // The manual, over the game info: its own keys (see ManualState); B closes it (BackHandler).
+                if (manualFile != null) {
+                    return@onPreviewKeyEvent when (event.key) {
+                        back, Key.Back, Key.Escape -> false
+                        else -> manualState.onKey(event.key, confirm = event.key in confirmKeys, scope = scope)
+                    }
+                }
+
+                // The game info: A plays, X edits, Y favorites, up / down scroll, left / right turn the
+                // case, L1 / R1 change tabs, Select opens the manual, B closes (BackHandler).
                 val info = infoGame
                 if (info != null) {
                     return@onPreviewKeyEvent when (event.key) {
-                        in confirmKeys -> { infoGameId = null; onLaunch(info); true }
-                        Key.ButtonX -> { infoGameId = null; editing = info; true }
-                        Key.ButtonY -> { onToggleFavorite(info); true }
+                        Key.DirectionLeft, Key.DirectionRight -> { Feedback.play(Cue.PAGE); infoTurned = !infoTurned; true }
+                        Key.ButtonSelect -> { openManual(info); true }
+                        in confirmKeys -> { Feedback.silent(); infoGameId = null; onLaunch(info); true }
+                        Key.ButtonX -> { Feedback.play(Cue.OPEN); infoGameId = null; editing = info; true }
+                        Key.ButtonY -> { Feedback.play(if (info.favorite) Cue.TOGGLE_OFF else Cue.TOGGLE_ON); onToggleFavorite(info); true }
                         Key.DirectionUp -> { scope.launch { infoScroll.animateScrollBy(-160f) }; true }
                         Key.DirectionDown -> { scope.launch { infoScroll.animateScrollBy(160f) }; true }
+                        // L1 / R1: between the About and Achievements tabs.
+                        Key.ButtonL1, Key.ButtonR1 -> {
+                            val next = if (event.key == Key.ButtonL1) INFO_ABOUT else INFO_ACHIEVEMENTS
+                            if (infoTabs && next != infoTab) infoTab = next else Feedback.silent()
+                            true
+                        }
                         back, Key.Back, Key.Escape -> false
-                        else -> true
+                        else -> { Feedback.silent(); true }
+                    }
+                }
+
+                // The status panel has its own keys (see StatusPanelState); B closes it (BackHandler).
+                if (statusOpen) {
+                    return@onPreviewKeyEvent when (event.key) {
+                        back, Key.Back, Key.Escape -> false
+                        else -> statusPanel.onKey(event.key, confirm = event.key in confirmKeys)
                     }
                 }
 
@@ -726,7 +858,7 @@ fun GroupsScreen(
                         confirm, Key.DirectionCenter, Key.Enter, Key.NumPadEnter -> { choose(open.entries[menuIndex]); true }
                         // Back closes the menu (BackHandler above). Every other button is ignored meanwhile.
                         back, Key.Back, Key.Escape -> false
-                        else -> true
+                        else -> { Feedback.silent(); true }
                     }
                 }
 
@@ -760,7 +892,23 @@ fun GroupsScreen(
                             }
                         }
                         // X / Y would open the menu of the app that still holds the focus underneath.
-                        Key.DirectionUp, Key.ButtonX, Key.ButtonY -> true
+                        Key.DirectionUp, Key.ButtonX, Key.ButtonY -> { Feedback.silent(); true }
+                        else -> false
+                    }
+                }
+
+                // The status button at the right of the bottom info bar: A opens the panel, up goes back.
+                if (bottomFocus) {
+                    return@onPreviewKeyEvent when (event.key) {
+                        confirm, Key.DirectionCenter, Key.Enter, Key.NumPadEnter -> { Feedback.play(Cue.OPEN); statusOpen = true; true }
+                        Key.DirectionUp -> {
+                            bottomFocus = false
+                            if (showingApps) scope.launch { focusFirstApp() }
+                            true
+                        }
+                        // Nothing beside or below it; X / Y would act on what is underneath.
+                        Key.DirectionDown, Key.DirectionLeft, Key.DirectionRight, Key.ButtonX, Key.ButtonY,
+                        Key.ButtonL2, Key.ButtonR2 -> { Feedback.silent(); true }
                         else -> false
                     }
                 }
@@ -779,7 +927,18 @@ fun GroupsScreen(
                             }
                             else -> false
                         }
-                        Key.DirectionDown, Key.DirectionLeft, Key.DirectionRight ->
+                        // Down from the last row goes to the status button.
+                        Key.DirectionDown -> when {
+                            !appsFocused -> { scope.launch { focusFirstApp() }; true }
+                            onLastAppRow() -> {
+                                bottomFocus = true
+                                // Off the tile, so only the status button looks selected.
+                                runCatching { focus.requestFocus() }
+                                true
+                            }
+                            else -> false
+                        }
+                        Key.DirectionLeft, Key.DirectionRight ->
                             if (!appsFocused) { scope.launch { focusFirstApp() }; true } else false
                         else -> false
                     }
@@ -795,30 +954,39 @@ fun GroupsScreen(
 
                 val group = currentGroup ?: return@onPreviewKeyEvent false
                 val collapsed = group.id in collapsedGroups
+                // Sounds: moving along a console is the default blip; another console has its own; a
+                // collapsed console doesn't move at all.
                 when (event.key) {
-                    Key.DirectionLeft -> { if (!collapsed) move(group, -1); true }
-                    Key.DirectionRight -> { if (!collapsed) move(group, 1); true }
+                    Key.DirectionLeft -> { if (collapsed) Feedback.silent() else move(group, -1); true }
+                    Key.DirectionRight -> { if (collapsed) Feedback.silent() else move(group, 1); true }
                     Key.DirectionUp -> {
-                        if (groupIndex == 0) barFocus = true else moveRow(-1)
+                        if (groupIndex == 0) barFocus = true else { Feedback.play(Cue.PAGE); moveRow(-1) }
                         true
                     }
-                    Key.DirectionDown -> { moveRow(1); true }
-                    Key.ButtonL2 -> { if (!collapsed) jump(-1); true }
-                    Key.ButtonR2 -> { if (!collapsed) jump(1); true }
-                    Key.ButtonX -> { current?.let { editing = it }; true }
-                    Key.ButtonY -> { openConsoleMenu(group, collapsed); true }
+                    // Down from the last console goes to the status button.
+                    Key.DirectionDown -> {
+                        if (groupIndex >= groups.lastIndex) bottomFocus = true else { Feedback.play(Cue.PAGE); moveRow(1) }
+                        true
+                    }
+                    Key.ButtonL2 -> { if (collapsed) Feedback.silent() else jump(-1); true }
+                    Key.ButtonR2 -> { if (collapsed) Feedback.silent() else jump(1); true }
+                    Key.ButtonX -> { current?.let { Feedback.play(Cue.OPEN); editing = it } ?: Feedback.silent(); true }
+                    Key.ButtonY -> { Feedback.play(Cue.OPEN); openConsoleMenu(group, collapsed); true }
                     confirm, Key.DirectionCenter, Key.Enter, Key.NumPadEnter -> {
                         // A on a collapsed console opens it. On a game it waits: let go quickly and the
-                        // game starts (see the KeyUp above), hold it and the game info opens.
+                        // game starts (see the KeyUp above), hold it and the game info opens. The launch
+                        // and the game info have sounds of their own.
                         val game = current
                         if (collapsed || game == null) {
                             if (collapsed) onGroupCollapsed(group.id, false)
                         } else {
+                            Feedback.silent()
                             hold.reset()
                             hold.game = game
                             hold.job = scope.launch {
                                 delay(HOLD_MS)
                                 hold.fired = true
+                                Feedback.play(Cue.OPEN)
                                 infoGameId = game.id
                             }
                         }
@@ -980,7 +1148,7 @@ fun GroupsScreen(
                             focusedIndex = groupIndex,
                             pagerFor = pagerFor,
                             collapsedGroups = collapsedGroups,
-                            active = !barFocus,
+                            active = !barFocus && !bottomFocus,
                             showTitles = showTitles,
                             square = squareArt,
                             accent = accent,
@@ -996,17 +1164,32 @@ fun GroupsScreen(
                 }
             }
 
-            // The bottom bar, fixed like the top one: the console in focus and its selected game.
+            // The bottom info bar, fixed like the top one: the console in focus and its selected game
+            // (in the Android view, the app in focus), and the status button at the right.
             val shownGroup = currentGroup
-            if (view != LibraryView.ANDROID && shownGroup != null) {
-                GameInfoBar(
-                    console = shownGroup.title,
-                    title = current?.title ?: "${shownGroup.games.size} games hidden",
-                    withDetails = details != null,
-                    detailsResult = detailsResult,
-                    detailsWaiting = detailsWaiting,
-                )
-            }
+            val android = view == LibraryView.ANDROID
+            BottomInfoBar(
+                console = if (android) "Android" else shownGroup?.title,
+                title = when {
+                    android -> sortedApps.getOrNull(appFocusIndex)?.title
+                    shownGroup == null -> null
+                    else -> current?.title ?: "${shownGroup.games.size} games hidden"
+                },
+                withDetails = details != null && !android && shownGroup != null,
+                detailsResult = detailsResult,
+                detailsWaiting = detailsWaiting,
+                achievement = if (android || achievements == null) null else current?.let { raGames[it.id] },
+                consoleId = if (android) "android" else shownGroup?.id,
+                status = {
+                    StatusButton(
+                        status = systemStatus,
+                        focused = bottomFocus && !statusOpen && menu == null && !searchOpen,
+                        accent = accent,
+                        onClick = { statusOpen = !statusOpen },
+                        modifier = Modifier.onGloballyPositioned { statusAnchor = it.toAnchor() },
+                    )
+                },
+            )
 
             if (showHints) HintBar(swapAB = swapAB, consoleMenu = hasGames)
         }
@@ -1042,6 +1225,14 @@ fun GroupsScreen(
                 playsWith = playsWith(game, emulatorChoices, installedEmulators),
                 collectionNames = collections.filter { game.id in it.gameIds }.map { it.name },
                 details = details,
+                achievements = achievements?.takeIf { infoTabs },
+                tab = infoTab,
+                onTab = { infoTab = it },
+                case = case ?: NO_CASE_ACTIONS,
+                turned = infoTurned,
+                onTurn = { Feedback.play(Cue.PAGE); infoTurned = !infoTurned },
+                onManual = { openManual(game) },
+                manualLoading = manualLoading,
                 scroll = infoScroll,
                 swapAB = swapAB,
                 onClose = { infoGameId = null },
@@ -1049,6 +1240,9 @@ fun GroupsScreen(
                 onEdit = { infoGameId = null; editing = game },
                 onToggleFavorite = { onToggleFavorite(game) },
             )
+            manualFile?.let { file ->
+                ManualViewer(file = file, title = game.title, state = manualState, swapAB = swapAB, onClose = { manualFile = null })
+            }
         }
 
         SearchOverlay(
@@ -1073,6 +1267,25 @@ fun GroupsScreen(
             onGoTo = ::goToFromSearch,
             onClose = { searchOpen = false },
         )
+
+        // The status panel, rising from the status button. A tap outside closes it.
+        if (statusOpen) Box(Modifier.fillMaxSize().pointerInput(Unit) { detectTapGestures { statusOpen = false } })
+        Box(Modifier.risingFrom(statusAnchor.relativeTo(rootOffset))) {
+            AnimatedVisibility(
+                visible = statusOpen,
+                enter = fadeIn() + slideInVertically { it / 4 },
+                exit = fadeOut() + slideOutVertically { it / 4 },
+            ) {
+                StatusPanel(
+                    state = statusPanel,
+                    status = systemStatus,
+                    swapAB = swapAB,
+                    onClose = { statusOpen = false },
+                    // Taps inside stay inside.
+                    modifier = Modifier.pointerInput(Unit) { detectTapGestures { } },
+                )
+            }
+        }
 
         menu?.let { open ->
             // A tap anywhere outside the menu closes it, and doesn't reach the games underneath.
@@ -1127,20 +1340,39 @@ private fun Modifier.anchoredTo(anchor: MenuAnchor): Modifier = layout { measura
     }
 }
 
+/** Places a panel above its control, its right edge lined up with the control's, inside the screen. */
+private fun Modifier.risingFrom(anchor: MenuAnchor): Modifier = layout { measurable, constraints ->
+    val gap = 10.dp.roundToPx()
+    // No taller than the room above the button, less a margin at the top.
+    val room = (anchor.top - gap - 12.dp.roundToPx()).coerceIn(0, constraints.maxHeight)
+    val panel = measurable.measure(constraints.copy(minWidth = 0, minHeight = 0, maxHeight = room))
+    layout(constraints.maxWidth, constraints.maxHeight) {
+        val x = (anchor.right - panel.width).coerceIn(0, (constraints.maxWidth - panel.width).coerceAtLeast(0))
+        val y = (anchor.top - gap - panel.height).coerceAtLeast(0)
+        panel.place(x, y)
+    }
+}
+
 /**
- * The bar along the bottom: the console's name in a pill like the view menu button, then the title
- * of the game in focus.
+ * The bottom info bar: the console's name in a pill like the view menu button, then the title of the
+ * game in focus, and [status] (the status button) at the right. Without a console (nothing to show
+ * yet) only the status button is there.
  */
 @Composable
-private fun GameInfoBar(
-    console: String,
-    title: String,
+private fun BottomInfoBar(
+    console: String?,
+    title: String?,
+    status: @Composable () -> Unit,
     modifier: Modifier = Modifier,
     /** Retro with ScreenScraper: the box is taller and has room for the game's facts and description. */
     withDetails: Boolean = false,
     detailsResult: DetailsResult? = null,
     /** The lookup is running: a blinking cursor waits where the description will be. */
     detailsWaiting: Boolean = false,
+    /** The game's RetroAchievements progress, shown as "12/40" with a trophy. */
+    achievement: RaGame? = null,
+    /** The console's platform id ("android" for the Android view), for its pixel icon in Retro. */
+    consoleId: String? = null,
 ) {
     if (LocalRetro.current) {
         // Retro: a text box from an old RPG, the console in a marigold tag and the title after it.
@@ -1160,18 +1392,27 @@ private fun GameInfoBar(
         ) {
             val found = detailsResult?.details?.takeIf { it.found }
             Row(Modifier.fillMaxWidth().height(40.dp), verticalAlignment = Alignment.CenterVertically) {
-                RetroTag(Modifier.height(32.dp)) {
-                    Text(console.uppercase(), style = RetroTheme.label(12), color = RetroTheme.Ink, maxLines = 1)
+                if (console != null) {
+                    RetroTag(Modifier.height(32.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            ConsoleIcon(consoleId, RetroTheme.Ink, Modifier.padding(end = 8.dp))
+                            Text(console.uppercase(), style = RetroTheme.label(12), color = RetroTheme.Ink, maxLines = 1)
+                        }
+                    }
                 }
-                PixelIcon(PixelIcons.ArrowRight, RetroTheme.Tomato, Modifier.padding(start = 14.dp).size(width = 8.dp, height = 14.dp))
-                Text(
-                    title,
-                    style = MaterialTheme.typography.titleMedium.copy(fontSize = 21.sp),
-                    color = RetroTheme.Deep,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.padding(start = 10.dp).weight(1f),
-                )
+                if (title != null) {
+                    PixelIcon(PixelIcons.ArrowRight, RetroTheme.Tomato, Modifier.padding(start = 14.dp).size(width = 8.dp, height = 14.dp))
+                    Text(
+                        title,
+                        style = MaterialTheme.typography.titleMedium.copy(fontSize = 21.sp),
+                        color = RetroTheme.Deep,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(start = 10.dp).weight(1f),
+                    )
+                } else {
+                    Spacer(Modifier.weight(1f))
+                }
                 val facts = found?.facts().orEmpty()
                 if (facts.isNotEmpty()) {
                     Text(
@@ -1183,6 +1424,8 @@ private fun GameInfoBar(
                         modifier = Modifier.padding(start = 16.dp, end = 4.dp).widthIn(max = 420.dp),
                     )
                 }
+                achievement?.let { AchievementCount(it, RetroTheme.Deep, Modifier.padding(start = 16.dp)) }
+                Box(Modifier.padding(start = 12.dp)) { status() }
             }
             if (withDetails) {
                 val style = MaterialTheme.typography.bodyLarge.copy(fontSize = 18.sp, lineHeight = 24.sp)
@@ -1206,23 +1449,30 @@ private fun GameInfoBar(
         modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Surface(
-            shape = CircleShape,
-            color = MaterialTheme.colorScheme.secondaryContainer,
-            contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
-        ) {
-            Box(Modifier.height(40.dp).padding(horizontal = 16.dp), contentAlignment = Alignment.Center) {
-                Text(console, style = MaterialTheme.typography.titleSmall, maxLines = 1)
+        if (console != null) {
+            Surface(
+                shape = CircleShape,
+                color = MaterialTheme.colorScheme.secondaryContainer,
+                contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+            ) {
+                Box(Modifier.height(40.dp).padding(horizontal = 16.dp), contentAlignment = Alignment.Center) {
+                    Text(console, style = MaterialTheme.typography.titleSmall, maxLines = 1)
+                }
             }
         }
-        Text(
-            title,
-            style = MaterialTheme.typography.titleMedium,
-            color = MaterialTheme.colorScheme.onSurface,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.padding(start = 16.dp),
-        )
+        Box(Modifier.weight(1f).padding(start = 16.dp)) {
+            if (title != null) {
+                Text(
+                    title,
+                    style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+        achievement?.let { AchievementCount(it, MaterialTheme.colorScheme.onSurface, Modifier.padding(start = 12.dp)) }
+        Box(Modifier.padding(start = 12.dp)) { status() }
     }
 }
 
@@ -1588,6 +1838,7 @@ private fun GroupHeader(
                     if (highlighted) RetroTheme.Ink else RetroTheme.Tomato,
                     Modifier.size(width = 14.dp, height = 14.dp),
                 )
+                ConsoleIcon(group.id, nameColor, Modifier.padding(start = 12.dp), cell = 3.dp)
                 Text(
                     group.title.uppercase(),
                     style = groupTitleStyle(),

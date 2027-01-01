@@ -1,6 +1,7 @@
 package io.github.davidleonel.sunset.ui
 
 import android.graphics.Bitmap
+import android.os.SystemClock
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -21,6 +22,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -56,6 +58,10 @@ import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.delay
 import kotlin.math.floor
 import kotlin.math.min
@@ -436,7 +442,7 @@ fun RetroButton(
 fun rememberFocusBeat(): State<Int> {
     // A plain timer, not a frame animation: between steps nothing runs and nothing redraws.
     val beat = remember { mutableIntStateOf(0) }
-    LaunchedEffect(Unit) {
+    LaunchedWhileStarted(Unit) {
         var tick = 0
         while (true) {
             delay(150)
@@ -446,6 +452,37 @@ fun rememberFocusBeat(): State<Int> {
     }
     return beat
 }
+
+/** How many times a second the Retro theme's idle motion steps (the background, the swaying case), like an old console. */
+const val RETRO_FPS = 15
+
+/**
+ * The Retro theme's clock for idle motion: a step count, [RETRO_FPS] a second, taken from the
+ * device's uptime so motion carries on where it would be after a pause instead of starting over.
+ *
+ * One clock for the background and the case in focus, so both step together and the screen
+ * redraws [RETRO_FPS] times a second in all (a frame animation would redraw on every display frame,
+ * 60 or 120 times a second). It stops while a game covers the launcher, and when [running] is false.
+ */
+@Composable
+fun rememberRetroTick(running: Boolean): State<Long> {
+    val tick = remember { mutableLongStateOf(0L) }
+    LaunchedWhileStarted(running) {
+        if (!running) return@LaunchedWhileStarted
+        while (true) {
+            val now = SystemClock.uptimeMillis()
+            tick.longValue = now * RETRO_FPS / 1000
+            delay(retroMillis(tick.longValue + 1) - now)
+        }
+    }
+    return tick
+}
+
+/** The time of step [tick] of the Retro clock, in milliseconds of uptime. */
+fun retroMillis(tick: Long): Long = tick * 1000 / RETRO_FPS
+
+/** Provided by the Retro theme (see [rememberRetroTick]). Outside it, time stands still. */
+val LocalRetroTick = staticCompositionLocalOf<State<Long>> { mutableLongStateOf(0L) }
 
 /** Provided by the Retro theme. Outside it the brackets stand still. */
 val LocalFocusBeat = staticCompositionLocalOf<State<Int>> { mutableIntStateOf(0) }
@@ -664,13 +701,24 @@ val RetroCardShape = PixelShape(4.dp, 2)
 @Composable
 fun rememberBlink(periodMillis: Long = 480): Boolean {
     var on by remember { mutableStateOf(true) }
-    LaunchedEffect(periodMillis) {
+    LaunchedWhileStarted(periodMillis) {
         while (true) {
             delay(periodMillis)
             on = !on
         }
     }
     return on
+}
+
+/**
+ * Like [LaunchedEffect], but [block] only runs while Sunset is on screen (started): it is cancelled
+ * when a game or another app covers the launcher and starts again when the launcher comes back. For
+ * timers that would otherwise keep waking the launcher up behind a game.
+ */
+@Composable
+fun LaunchedWhileStarted(key: Any?, block: suspend CoroutineScope.() -> Unit) {
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    LaunchedEffect(key, lifecycle) { lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED, block) }
 }
 
 // ------------------------------------------------------------------ patterns

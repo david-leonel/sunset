@@ -1,6 +1,7 @@
 package io.github.davidleonel.sunset.data
 
 import android.content.Context
+import android.os.Environment
 import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
@@ -18,6 +19,14 @@ data class DetailsResult(val details: GameDetails?, val error: String? = null)
 
 /** What is saved from ScreenScraper: [games] with a description, and [videoBytes] of videos. */
 data class SavedDetails(val games: Int, val videoBytes: Long)
+
+/** Pictures of a game's box and disc, besides its cover. */
+enum class GameMedia {
+    /** The back of the box. */
+    BACK,
+    /** The disc or cartridge. */
+    DISC,
+}
 
 /**
  * Descriptions and gameplay videos from ScreenScraper, fetched on demand: a game is looked up the
@@ -37,7 +46,8 @@ class GameDetailsRepository(
 ) {
     private val network = Mutex()
     private val lookups = mutableMapOf<Long, Deferred<DetailsResult>>()
-    private val downloads = mutableMapOf<Long, Deferred<File?>>()
+    /** Downloads running, by what they are ("video 12", "BACK 12", "manual 12"). */
+    private val downloads = mutableMapOf<String, Deferred<File?>>()
     /** When a game's lookup last failed for a passing reason (no internet, busy), so it isn't retried at once. */
     private val failedAt = mutableMapOf<Long, Long>()
 
@@ -92,6 +102,9 @@ class GameDetailsRepository(
                 genre = scraped?.genre,
                 players = scraped?.players,
                 videoUrl = scraped?.videoUrl,
+                backCoverUrl = scraped?.backCoverUrl,
+                mediaUrl = scraped?.mediaUrl,
+                manualUrl = scraped?.manualUrl,
             )
             dao.put(details)
             failedAt.remove(game.id)
@@ -135,12 +148,100 @@ class GameDetailsRepository(
         }
         if (!prefs.gameVideos || !ScreenScraperClient.available || blocked != null) return null
         val download = synchronized(downloads) {
-            downloads.getOrPut(game.id) { scope.async(Dispatchers.IO) { download(game.id, url, file) } }
+            downloads.getOrPut("video ${game.id}") { scope.async(Dispatchers.IO) { download(game.id, url, file) } }
         }
         return download.await()
     }
 
-    private suspend fun download(gameId: Long, url: String, target: File): File? = network.withLock {
+    private suspend fun download(gameId: Long, url: String, target: File): File? =
+        fetch("video $gameId", url, target, accepts = { it.startsWith("video/") }, minBytes = 4096)?.also { trimVideos() }
+
+    // ---------------------------------------------------------------- pictures and manuals
+
+    private val mediaFolder get() = File(context.cacheDir, "media").apply { mkdirs() }
+    private val manualFolder get() = File(context.cacheDir, "manuals").apply { mkdirs() }
+
+    private fun mediaFile(gameId: Long, media: GameMedia) = File(mediaFolder, "${gameId}_${media.name.lowercase()}")
+
+    /** [media] of the game if it was downloaded before, without waiting (for the launch animation). */
+    fun cachedMedia(gameId: Long, media: GameMedia): File? = mediaFile(gameId, media).takeIf { it.isFile && it.length() > 0 }
+
+    /** The back cover or disc picture of [game], downloaded now if it isn't yet. Null when there is none. */
+    suspend fun media(game: Game, details: GameDetails, media: GameMedia): File? {
+        val url = when (media) {
+            GameMedia.BACK -> details.backCoverUrl
+            GameMedia.DISC -> details.mediaUrl
+        } ?: return null
+        cachedMedia(game.id, media)?.let { return it }
+        if (!ScreenScraperClient.available || blocked != null) return null
+        val key = "${media.name} ${game.id}"
+        val target = mediaFile(game.id, media)
+        val download = synchronized(downloads) {
+            downloads.getOrPut(key) { scope.async(Dispatchers.IO) { fetch(key, url, target, accepts = { it.startsWith("image/") }, minBytes = 256) } }
+        }
+        return download.await()
+    }
+
+    /**
+     * [game]'s manual, a PDF: one the user has (next to the game, in a "manuals" folder beside it,
+     * or in ES-DE's downloaded media), else ScreenScraper's, downloaded now.
+     */
+    suspend fun manual(game: Game): File? {
+        localManual(game)?.let { return it }
+        val url = dao.get(game.id)?.takeIf { it.found }?.manualUrl ?: return null
+        val target = File(manualFolder, "${game.id}.pdf")
+        if (target.isFile && target.length() > 0) {
+            // Opened now, so it is the last one to be cleaned up.
+            target.setLastModified(System.currentTimeMillis())
+            return target
+        }
+        if (!ScreenScraperClient.available || blocked != null) return null
+        val key = "manual ${game.id}"
+        val download = synchronized(downloads) {
+            downloads.getOrPut(key) {
+                scope.async(Dispatchers.IO) {
+                    val file = fetch(key, url, target, accepts = { it.contains("pdf") || it.startsWith("application/octet-stream") }, minBytes = 1024)
+                    // Only a real PDF is kept.
+                    if (file != null && !isPdf(file)) {
+                        file.delete()
+                        null
+                    } else {
+                        trimManuals()
+                        file
+                    }
+                }
+            }
+        }
+        return download.await()
+    }
+
+    private fun isPdf(file: File): Boolean {
+        val head = ByteArray(4)
+        val read = file.inputStream().use { it.read(head) }
+        return read == 4 && String(head, Charsets.US_ASCII) == "%PDF"
+    }
+
+    /** Whether [game] has a manual to open: one of the user's, or one ScreenScraper has. */
+    suspend fun hasManual(game: Game): Boolean =
+        localManual(game) != null || dao.get(game.id)?.takeIf { it.found }?.manualUrl != null
+
+    private suspend fun localManual(game: Game): File? = withContext(Dispatchers.IO) {
+        val rom = game.path?.let(::File)?.takeIf { game.kind == GameKind.ROM } ?: return@withContext null
+        val name = rom.nameWithoutExtension
+        val folder = rom.parentFile ?: return@withContext null
+        listOf(
+            File(folder, "$name.pdf"),
+            File(folder, "manuals/$name.pdf"),
+            File(Environment.getExternalStorageDirectory(), "ES-DE/downloaded_media/${folder.name}/manuals/$name.pdf"),
+        ).firstOrNull { it.isFile && it.length() > 0 }
+    }
+
+    /**
+     * Downloads [url] (with the credentials added) to [target], one request at a time. Kept only if
+     * the server sent what [accepts] wants, and at least [minBytes]: ScreenScraper answers "no media"
+     * and errors with a short text instead.
+     */
+    private suspend fun fetch(key: String, url: String, target: File, accepts: (String) -> Boolean, minBytes: Long): File? = network.withLock {
         val part = File(target.path + ".part")
         try {
             val connection = URL(client().withCredentials(url)).openConnection() as HttpURLConnection
@@ -149,30 +250,28 @@ class GameDetailsRepository(
                 connection.connectTimeout = 15_000
                 connection.readTimeout = 30_000
                 val type = connection.contentType.orEmpty()
-                // ScreenScraper answers "no media" and errors with a short text, not a video.
-                if (connection.responseCode !in 200..299 || !type.startsWith("video/")) {
-                    DebugLog.add("ScreenScraper video for game $gameId: ${connection.responseCode} $type")
+                if (connection.responseCode !in 200..299 || !accepts(type)) {
+                    DebugLog.add("ScreenScraper $key: ${connection.responseCode} $type")
                     return@withLock null
                 }
                 connection.inputStream.use { input -> part.outputStream().use { input.copyTo(it) } }
             } finally {
                 connection.disconnect()
             }
-            if (part.length() < 4096 || !part.renameTo(target)) {
+            if (part.length() < minBytes || !part.renameTo(target)) {
                 part.delete()
                 return@withLock null
             }
-            trimVideos()
             target
         } catch (e: CancellationException) {
             part.delete()
             throw e
         } catch (e: Exception) {
             part.delete()
-            DebugLog.add("ScreenScraper video for game $gameId: $e")
+            DebugLog.add("ScreenScraper $key: $e")
             null
         } finally {
-            synchronized(downloads) { downloads.remove(gameId) }
+            synchronized(downloads) { downloads.remove(key) }
         }
     }
 
@@ -198,8 +297,19 @@ class GameDetailsRepository(
     /** Forgets every description and deletes every video; they are fetched again when needed. */
     suspend fun clearAll() = withContext(Dispatchers.IO) {
         dao.deleteAll()
-        videoFolder.listFiles()?.forEach { it.delete() }
+        listOf(videoFolder, mediaFolder, manualFolder).forEach { folder -> folder.listFiles()?.forEach { it.delete() } }
         failedAt.clear()
+    }
+
+    /** Deletes the manuals opened longest ago until the rest fit in [MAX_MANUAL_BYTES]. */
+    private fun trimManuals() {
+        val files = manualFolder.listFiles()?.filter { it.isFile && it.extension == "pdf" } ?: return
+        var total = files.sumOf { it.length() }
+        for (file in files.sortedBy { it.lastModified() }) {
+            if (total <= MAX_MANUAL_BYTES) break
+            total -= file.length()
+            file.delete()
+        }
     }
 
     private companion object {
@@ -209,5 +319,7 @@ class GameDetailsRepository(
         const val RETRY_FAILURES_AFTER = 60_000L
         /** Videos are a few MB each; this keeps a couple of hundred. */
         const val MAX_VIDEO_BYTES = 1024L * 1024 * 1024
+        /** Manuals are a few MB to a few dozen. */
+        const val MAX_MANUAL_BYTES = 300L * 1024 * 1024
     }
 }

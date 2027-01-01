@@ -40,6 +40,8 @@ android {
         buildConfigField("String", "SS_DEV_ID", "new String(\"${secret("screenscraper.devid")}\")")
         buildConfigField("String", "SS_DEV_PASSWORD", "new String(\"${secret("screenscraper.devpassword")}\")")
         buildConfigField("String", "SS_API_BASE", "new String(\"https://api.screenscraper.fr/api2/\")")
+        buildConfigField("String", "RA_API_BASE", "new String(\"https://retroachievements.org/API/\")")
+        buildConfigField("String", "RA_MEDIA_BASE", "new String(\"https://media.retroachievements.org\")")
     }
 
     buildTypes {
@@ -51,6 +53,11 @@ android {
             // for example http://localhost:8080/api2/ with "adb reverse"). Release builds never can.
             val testBase = secret("screenscraper.apibase")
             if (testBase.isNotEmpty()) buildConfigField("String", "SS_API_BASE", "new String(\"$testBase\")")
+            // The same for RetroAchievements (retroachievements.apibase, for example http://localhost:8081/API/).
+            val raTestBase = secret("retroachievements.apibase")
+            if (raTestBase.isNotEmpty()) buildConfigField("String", "RA_API_BASE", "new String(\"$raTestBase\")")
+            val raTestMedia = secret("retroachievements.mediabase")
+            if (raTestMedia.isNotEmpty()) buildConfigField("String", "RA_MEDIA_BASE", "new String(\"$raTestMedia\")")
         }
     }
 

@@ -64,7 +64,13 @@ you go, and `Settings > Run setup again` brings it back.
   art with a faint linen texture: "Dithered sky", "Pixel desktop" (old OS windows drifting past sparkles),
   "Pixel sunset" (the Waves style: a striped sun setting over the sea, its rays turning slowly while its
   reflection sways and glints come and go on the water) and a pixelated "Game artwork". They redraw 15 times a
-  second.
+  second. Once the case has landed, its disc slides out of its side and spins (a cartridge or game card rises out
+  of the top instead), drawn in big pixels with the cover art as its label, or ScreenScraper's picture of the real
+  one. In the game info, left and right turn the case around to show the back of the box. Each console has a
+  small pixel icon in its heading and in the bottom info bar.
+
+`Settings > Animations` stops the motion that runs while nothing happens (the moving background and, in Retro, the
+swaying case) to save battery. While a game runs, Sunset draws nothing and its timers stop.
 
 ## Descriptions and videos (ScreenScraper)
 
@@ -74,7 +80,53 @@ pixel-art TV in front of its case. They come from [ScreenScraper](https://www.sc
 RetroHrai, and are fetched on demand: the first time you stay on a game, one lookup and one video download (a few
 MB). Both are kept, videos up to 1 GB (the ones played longest ago are deleted first). Games are found by their
 file's checksums and size, or by name for large disc images and for recomps. A game without a cover also gets
-ScreenScraper's box art.
+ScreenScraper's box art. ScreenScraper's scans of the back of the box and of the disc or cartridge are used for the
+turning case and the launch, and its manuals (PDF) open from the game info. Without them, Sunset prints a back of
+its own (the title, a picture, the description, a barcode) and draws the disc.
+
+## Manuals
+
+In the game info, Select (or the Manual button) opens the game's manual over the whole screen: left and right turn
+the pages, A zooms to the page's width (then up and down scroll), B closes. Sunset looks for a PDF you have first,
+then ScreenScraper's:
+
+- next to the game, with the same name: `ROMs/gba/Metroid Fusion (USA).pdf`
+- in a `manuals` folder beside it: `ROMs/gba/manuals/Metroid Fusion (USA).pdf`
+- in ES-DE's downloaded media: `ES-DE/downloaded_media/gba/manuals/Metroid Fusion (USA).pdf`
+
+Downloaded manuals are kept up to 300 MB, the ones opened longest ago deleted first.
+
+## RetroAchievements
+
+Sign in under `Settings > RetroAchievements` with your user name and web API key (on retroachievements.org:
+Settings, then Keys). The key stays on the device and isn't in backups; Sunset only reads your progress.
+
+The bottom info bar then shows a trophy and "12/40" for the game in focus, and the game info has an Achievements
+tab (L1 / R1): how many you unlocked (and how many in hardcore), your points, a progress bar, and every achievement
+with its badge, what it asks, its points and when you earned it.
+
+Games are found the way RetroAchievements' emulators find them: by a hash of the file (less a copier header for
+SNES and PC Engine, in big-endian order for N64, a few parts of the file for the DS, the file's name for arcade),
+which RetroAchievements lists for every version it supports. Cartridge systems, the DS and arcade are hashed this
+way, also inside ZIP files. Disc systems and 7-Zip archives are found by name instead; the tab then says so, since
+achievements only unlock with a version RetroAchievements supports. Each console's list of games is downloaded
+once a week (RetroAchievements asks apps to cache it), and your progress in a game is read again after 30 minutes
+or after you played it.
+
+## Play time
+
+Sunset times every game and app it starts, from the launch until it is back in front (the game closed, or you
+pressed Home). The clock it uses stops while the device sleeps, so a game left paused with the screen off doesn't
+count. Sessions shorter than 30 seconds don't count (a game that didn't start), and a restart in the middle loses
+that session. The game info shows the total and the number of sessions, and "Most played" is a sort order. Play
+time is kept in backups. No permission is needed.
+
+## Sounds and vibration
+
+Moving, picking, going back, opening menus and starting a game each have a sound: square and pulse waves like an
+8-bit console's sound chip in the Retro theme, soft ticks in Modern. They are made in code, play on the media
+volume, and a short vibration goes with each. `Settings > Sounds & vibration` has a switch for each and the
+volume.
 
 You need a free ScreenScraper account: enter it under `Settings > Descriptions and videos`. It stays on the device
 and isn't in backups. The build also needs Sunset's ScreenScraper developer credentials, which are kept out of git.
@@ -139,9 +191,9 @@ the Apps page, and so do ports you installed some other way. To fetch this, Suns
 | D-pad left / right | Move through the games |
 | A | Launch the selected game. Groups: launches when you let go; hold it for half a second to open the game info instead |
 | X or Y | Edit the selected game (Groups: X edits, Y opens the console's menu to collapse it or change its sort order) |
-| L1 / R1 | Previous / next platform (Groups: Favorites and collections) |
+| L1 / R1 | Previous / next platform (Groups: Favorites and collections; in the game info, its tabs) |
 | L2 / R2 | Previous / next letter (A-Z order), otherwise ten games back / ahead |
-| D-pad down / up | Tiles view: move to the dock and back. Groups: move between consoles; up from the first one reaches the view menu, A opens it. A on a collapsed console opens it again. In the Android view the D-pad moves through the apps as on the Apps page, and up from the top row reaches the view menu |
+| D-pad down / up | Tiles view: move to the dock and back. Groups: move between consoles; up from the first one reaches the view menu, A opens it, and down from the last one reaches the status button. A on a collapsed console opens it again. In the Android view the D-pad moves through the apps as on the Apps page; up from the top row reaches the view menu and down from the bottom row the status button |
 | D-pad left / right on the top bar | Groups: move between the view menu, Search and Settings |
 | Select | Apps page |
 | Start | Settings |
@@ -150,8 +202,10 @@ the Apps page, and so do ports you installed some other way. To fetch this, Suns
 
 **Game info (Groups):** hold A on a game, or long-press it, to see everything about it over the games view: its
 case (or its video), platform, ScreenScraper's description and facts (with an account), and its place in the library:
-the emulator it plays with, when it was last played and added, its file, size and folder, and its collections. In
-there, A plays, X edits, Y favorites, up / down scroll the description and B closes. The buttons can be tapped too.
+the emulator it plays with, when it was last played and added, its play time, its file, size and folder, and its
+collections. In there, A plays, X edits, Y favorites, up / down scroll, left / right turn the case to its back,
+L1 / R1 switch to the Achievements tab (when signed in to RetroAchievements), Select opens the manual and B closes.
+The buttons can be tapped too.
 
 **Search (Groups):** the magnifier left of Settings (or up to the top bar, right, A) drops down a search over every
 game on every console and every app, from any view. Matching ignores case, accents and punctuation, and every word
@@ -159,6 +213,20 @@ you type must appear in the title or the console's name ("mario gba"). Titles th
 first. With nothing typed it lists the games you played last. Down (or the keyboard's search key) moves into the
 results; A plays, X goes to the game (switching to its view and console), up from the first result goes back to the
 field and B closes. On the touch screen, tap a result to play it or long-press it to go to it.
+
+**Status (Groups):** the Groups screen hides Android's status bar (swipe down from the top to see it for a moment;
+Settings still shows it). The bottom info bar, which shows the console and the game in focus (or the app, in the
+Android view), has a battery button at the right instead: it shows a bolt while charging and turns red at 15%. Tap
+it, or go down past the last console and press A, to open the status panel: the time and date, then a line each
+for battery, volume, brightness, Wi-Fi, mobile signal, Bluetooth, airplane mode, Do not disturb, VPN (while it is
+on) and Android's settings, then your notifications. Up / down move, left / right set the volume and brightness, A
+opens what is selected (Android's own Wi-Fi panel, Bluetooth page and so on, since apps can't switch those), X
+clears a notification and B closes. Some lines need a one-time permission from Android's settings, which A on them
+opens: brightness ("Modify system settings"), Do not disturb ("Do Not Disturb access") and notifications
+("Notification access"). The Wi-Fi network's name isn't shown: it would need the location permission.
+
+**Home:** while Sunset is the home app, the Home button goes back to the games view from anywhere (Settings, the
+Apps page) and closes whatever is open.
 
 If A and B are the wrong way round: `Settings > Swap A and B buttons`.
 

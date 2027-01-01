@@ -27,6 +27,7 @@ import io.github.davidleonel.sunset.data.DetailsResult
 import io.github.davidleonel.sunset.data.EmulatorLauncher
 import io.github.davidleonel.sunset.data.GameDetails
 import io.github.davidleonel.sunset.data.GameDetailsRepository
+import io.github.davidleonel.sunset.data.GameMedia
 import io.github.davidleonel.sunset.data.ScreenScraperClient
 import io.github.davidleonel.sunset.data.ScreenScraperException
 import io.github.davidleonel.sunset.data.SavedDetails
@@ -40,6 +41,12 @@ import io.github.davidleonel.sunset.data.LibraryRepository
 import io.github.davidleonel.sunset.data.MAX_DOCK_APPS
 import io.github.davidleonel.sunset.data.MenuStyle
 import io.github.davidleonel.sunset.data.Platforms
+import io.github.davidleonel.sunset.data.PlayTracker
+import io.github.davidleonel.sunset.data.RaException
+import io.github.davidleonel.sunset.data.RaGame
+import io.github.davidleonel.sunset.data.RaResult
+import io.github.davidleonel.sunset.data.RetroAchievementsRepository
+import io.github.davidleonel.sunset.data.formatPlayTime
 import io.github.davidleonel.sunset.data.RomRoot
 import io.github.davidleonel.sunset.data.SgdbException
 import io.github.davidleonel.sunset.data.SgdbGame
@@ -52,6 +59,7 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
@@ -70,6 +78,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val details = GameDetailsRepository(app, detailsDao, prefs, viewModelScope) { game, url ->
         artwork.applyScreenScraperCover(game, url)
     }
+    private val playTracker = PlayTracker(app)
+    private val raDao = app.database.raGameDao()
+    private val achievements = RetroAchievementsRepository(app, raDao, prefs, viewModelScope)
 
     /** null while the database is still loading. */
     val games: StateFlow<List<Game>?> =
@@ -148,6 +159,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _animateBackground = MutableStateFlow(prefs.animateBackground)
     val animateBackground: StateFlow<Boolean> = _animateBackground.asStateFlow()
 
+    private val _sounds = MutableStateFlow(prefs.sounds)
+    val sounds: StateFlow<Boolean> = _sounds.asStateFlow()
+
+    private val _soundVolume = MutableStateFlow(prefs.soundVolume)
+    val soundVolume: StateFlow<Float> = _soundVolume.asStateFlow()
+
+    private val _vibration = MutableStateFlow(prefs.vibration)
+    val vibration: StateFlow<Boolean> = _vibration.asStateFlow()
+
     private val _sortOrder = MutableStateFlow(prefs.sortOrder)
     val sortOrder: StateFlow<SortOrder> = _sortOrder.asStateFlow()
 
@@ -183,6 +203,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _messages = Channel<String>(Channel.BUFFERED)
     val messages = _messages.receiveAsFlow()
 
+    /**
+     * How many times Home was pressed while Sunset is the home app. A count rather than an event,
+     * so a press that arrives while the screens aren't listening (the launcher was behind a game)
+     * is still seen when they are.
+     */
+    private val _homePresses = MutableStateFlow(0)
+    val homePresses: StateFlow<Int> = _homePresses.asStateFlow()
+
+    fun onHomePressed() {
+        _homePresses.value++
+    }
+
     private var lastScan = 0L
     private var rescanQueued = false
     private var scraping = false
@@ -212,10 +244,26 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     /** Called whenever the app comes back to the foreground. */
     fun onResume() {
+        finishPlaySession()
         refreshSystemState()
         syncApps()
         scrapeMissing()
         if (System.currentTimeMillis() - lastScan > 30_000) rescan()
+    }
+
+    /** Back from a game: its session is over (see [PlayTracker]). */
+    private fun finishPlaySession() {
+        val session = playTracker.finish() ?: return
+        DebugLog.add("Played game ${session.gameId} for ${formatPlayTime(session.durationMs)}")
+        // Achievements may have been earned meanwhile.
+        achievements.invalidate(session.gameId)
+        viewModelScope.launch { dao.addPlayTime(session.gameId, session.durationMs) }
+    }
+
+    /** A game or app was started: it is played from now until Sunset is back. */
+    private fun startPlaySession(game: Game) {
+        playTracker.started(game.id)
+        viewModelScope.launch { dao.markPlayed(game.id, System.currentTimeMillis()) }
     }
 
     fun rescan(userInitiated: Boolean = false) {
@@ -316,7 +364,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
         try {
             app.startActivity(EmulatorLauncher.buildIntent(game, platform, emulator, treeUri))
-            viewModelScope.launch { dao.markPlayed(game.id, System.currentTimeMillis()) }
+            startPlaySession(game)
         } catch (e: ActivityNotFoundException) {
             DebugLog.add("Launch failed: ${emulator.name} not found for ${game.title}")
             say("${emulator.name} isn't installed or can't open this game")
@@ -357,7 +405,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 }
                 app.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
             }
-            viewModelScope.launch { dao.markPlayed(game.id, System.currentTimeMillis()) }
+            startPlaySession(game)
         } catch (e: Exception) {
             say(
                 if (game.kind == GameKind.SHORTCUT) {
@@ -372,22 +420,25 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     /** Shows an app or shortcut in the games carousel (and takes it off the Apps page). */
     fun moveToGames(game: Game) {
         viewModelScope.launch {
-            dao.update(game.copy(inGames = true, hidden = false))
+            dao.setPlacement(game.id, inGames = true, hidden = false)
             scrapeMissing()
         }
     }
 
+    // Only the two columns change: the Game passed in may be an older copy (for example held by an
+    // open dialog), and writing it back whole would undo newer play time or artwork.
+
     /** Puts an app or shortcut back on the Apps page. */
     fun moveToApps(game: Game) {
-        viewModelScope.launch { dao.update(game.copy(inGames = false, hidden = false)) }
+        viewModelScope.launch { dao.setPlacement(game.id, inGames = false, hidden = false) }
     }
 
     fun hideApp(game: Game) {
-        viewModelScope.launch { dao.update(game.copy(inGames = false, hidden = true)) }
+        viewModelScope.launch { dao.setPlacement(game.id, inGames = false, hidden = true) }
     }
 
     fun unhideApp(game: Game) {
-        viewModelScope.launch { dao.update(game.copy(hidden = false)) }
+        viewModelScope.launch { dao.setPlacement(game.id, inGames = game.inGames, hidden = false) }
     }
 
     fun removeShortcut(game: Game) {
@@ -415,8 +466,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         if (trimmed.isEmpty() || trimmed == game.title) return
         viewModelScope.launch {
             dao.setTitle(game.id, trimmed)
-            // Found by name, so a new name is worth another ScreenScraper lookup.
+            // Found by name, so a new name is worth another ScreenScraper lookup, and another
+            // RetroAchievements match for games found by name there.
             detailsDao.delete(game.id)
+            if (raDao.get(game.id)?.matchedBy != "hash") raDao.delete(game.id)
             // A new title means a new lookup, unless the artwork was picked by the user.
             if (game.inGames && artwork.hasKey) {
                 var lookAgain = false
@@ -573,6 +626,17 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     suspend fun gameVideo(game: Game, gameDetails: GameDetails): File? =
         if (_gameVideos.value) details.video(game, gameDetails) else null
 
+    /** [game]'s back cover or disc picture from ScreenScraper, downloaded now if needed. */
+    suspend fun gameMedia(game: Game, gameDetails: GameDetails, media: GameMedia): File? = details.media(game, gameDetails, media)
+
+    /** A picture downloaded before, or null (no waiting, for the launch animation). */
+    fun cachedGameMedia(gameId: Long, media: GameMedia): File? = details.cachedMedia(gameId, media)
+
+    /** [game]'s manual (the user's own PDF, or ScreenScraper's downloaded now), or null. */
+    suspend fun gameManual(game: Game): File? = details.manual(game)
+
+    suspend fun hasManual(game: Game): Boolean = details.hasManual(game)
+
     /** Saves the ScreenScraper account after checking it. An empty [user] removes it. */
     fun setScreenScraperAccount(user: String, password: String) {
         val name = user.trim()
@@ -606,6 +670,51 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun setGameVideos(value: Boolean) {
         prefs.gameVideos = value
         _gameVideos.value = value
+    }
+
+    // ---------------------------------------------------------------- RetroAchievements
+
+    /** The RetroAchievements account name, or null while none is set. */
+    private val _raUser = MutableStateFlow(prefs.raUser)
+    val raUser: StateFlow<String?> = _raUser.asStateFlow()
+
+    /** The games matched on RetroAchievements, by Sunset's game id, with the progress last read. */
+    val raGames: StateFlow<Map<Long, RaGame>> = raDao.observeMatched()
+        .map { list -> list.associateBy { it.gameId } }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, emptyMap())
+
+    /** [game]'s achievements and the user's progress, read now if the last read is old (or [force]). */
+    suspend fun gameAchievements(game: Game, force: Boolean = false): RaResult = achievements.achievements(game, force)
+
+    fun supportsAchievements(game: Game): Boolean = achievements.supports(game)
+
+    /** Saves the RetroAchievements account after checking it with the site. An empty [user] signs out. */
+    fun setRetroAchievementsAccount(user: String, key: String) {
+        val name = user.trim()
+        val webKey = key.trim()
+        viewModelScope.launch {
+            if (name.isEmpty()) {
+                prefs.raUser = null
+                prefs.raKey = null
+                _raUser.value = null
+                achievements.clearAll()
+                say("Signed out of RetroAchievements")
+                return@launch
+            }
+            val profile = try {
+                achievements.check(name, webKey)
+            } catch (e: RaException) {
+                say(e.message ?: "RetroAchievements didn't accept the account")
+                return@launch
+            }
+            // A different account: its progress replaces the old one's.
+            if (!profile.user.equals(prefs.raUser, ignoreCase = true)) achievements.clearAll()
+            prefs.raUser = profile.user
+            prefs.raKey = webKey
+            _raUser.value = profile.user
+            achievements.reset()
+            say("Signed in to RetroAchievements as ${profile.user} (${profile.points} points)")
+        }
     }
 
     fun refreshSavedDetails() {
@@ -672,6 +781,21 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun setSwapAB(value: Boolean) {
         prefs.swapAB = value
         _swapAB.value = value
+    }
+
+    fun setSounds(value: Boolean) {
+        prefs.sounds = value
+        _sounds.value = value
+    }
+
+    fun setSoundVolume(value: Float) {
+        prefs.soundVolume = value
+        _soundVolume.value = value
+    }
+
+    fun setVibration(value: Boolean) {
+        prefs.vibration = value
+        _vibration.value = value
     }
 
     fun setMenuStyle(value: MenuStyle) {
@@ -850,6 +974,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _hasApiKey.value = artwork.hasKey
         _choices.value = Platforms.all.mapNotNull { p -> prefs.emulatorFor(p.id)?.let { p.id to it } }.toMap()
         _swapAB.value = prefs.swapAB
+        _sounds.value = prefs.sounds
+        _soundVolume.value = prefs.soundVolume
+        _vibration.value = prefs.vibration
         _showTitles.value = prefs.showTitles
         _menuStyle.value = prefs.menuStyle
         _appTheme.value = prefs.appTheme

@@ -26,6 +26,11 @@ data class ScrapedGame(
     /** Credentials removed, see [ScreenScraperClient.withCredentials]. */
     val videoUrl: String?,
     val coverUrl: String?,
+    val backCoverUrl: String? = null,
+    /** The disc or cartridge. */
+    val mediaUrl: String? = null,
+    /** The manual, a PDF. */
+    val manualUrl: String? = null,
 )
 
 /**
@@ -169,6 +174,9 @@ class ScreenScraperClient(private val user: String?, private val password: Strin
             players = jeu.optJSONObject("joueurs")?.optString("text")?.ifEmpty { null },
             videoUrl = media(medias, listOf("video-normalized", "video"))?.let(::withoutCredentials),
             coverUrl = media(medias, listOf("box-2D"))?.let(::withoutCredentials),
+            backCoverUrl = media(medias, listOf("box-2D-back"))?.let(::withoutCredentials),
+            mediaUrl = media(medias, listOf("support-2D"))?.let(::withoutCredentials),
+            manualUrl = media(medias, listOf("manuel"))?.let(::withoutCredentials),
         )
     }
 

@@ -41,6 +41,7 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.util.lerp
 import io.github.davidleonel.sunset.data.Game
+import java.io.File
 import kotlin.math.ceil
 import kotlin.math.hypot
 import kotlin.math.roundToInt
@@ -81,11 +82,19 @@ private val BAYER_4 = floatArrayOf(0f, 8f, 2f, 10f, 12f, 4f, 14f, 6f, 3f, 11f, 1
  * game took over, or it couldn't start) it all dissolves away again.
  */
 @Composable
-fun RetroLaunchOverlay(active: Boolean, game: Game?, modifier: Modifier = Modifier) {
+fun RetroLaunchOverlay(
+    active: Boolean,
+    game: Game?,
+    modifier: Modifier = Modifier,
+    /** ScreenScraper's picture of the game's disc or cartridge, if it was downloaded already. */
+    discPhoto: (Long) -> File? = { null },
+) {
     val stage = LocalLaunchStage.current
     val lift = remember { Animatable(0f) }
     val cover = remember { Animatable(0f) }
     val tilt = remember { Animatable(0f) }
+    // The disc or cartridge coming out of the case once it has landed: 0 inside, 1 out.
+    val slide = remember { Animatable(0f) }
     var shown by remember { mutableStateOf<Game?>(null) }
     var origin by remember { mutableStateOf<Rect?>(null) }
     var settled by remember { mutableStateOf(false) }
@@ -99,6 +108,7 @@ fun RetroLaunchOverlay(active: Boolean, game: Game?, modifier: Modifier = Modifi
             lift.snapTo(0f)
             cover.snapTo(0f)
             tilt.snapTo(18f)
+            slide.snapTo(0f)
             coroutineScope {
                 // A springy flight with a little overshoot, like a cartridge popping out.
                 launch { lift.animateTo(1f, spring(dampingRatio = 0.62f, stiffness = 260f)) }
@@ -119,10 +129,15 @@ fun RetroLaunchOverlay(active: Boolean, game: Game?, modifier: Modifier = Modifi
                 }
             }
             settled = true
+            // Then the disc slides out of the case (a cartridge rises out of it), like taking it out to play.
+            delay(120)
+            slide.animateTo(1f, spring(dampingRatio = 0.7f, stiffness = 90f))
         } else if (shown != null) {
-            // Everything in reverse: the case flies back into its place as the screen clears.
+            // Everything in reverse: the disc goes back in, the case flies back into its place as the
+            // screen clears.
             settled = false
             coroutineScope {
+                launch { slide.animateTo(0f, tween(durationMillis = 260, easing = FastOutSlowInEasing)) }
                 launch { cover.animateTo(0f, tween(durationMillis = 380, easing = LinearEasing)) }
                 launch { lift.animateTo(0f, tween(durationMillis = 420, easing = FastOutSlowInEasing)) }
                 launch { tilt.animateTo(0f, tween(durationMillis = 300)) }
@@ -151,6 +166,44 @@ fun RetroLaunchOverlay(active: Boolean, game: Game?, modifier: Modifier = Modifi
 
         PixelDissolve(progress = { cover.value }, center = rest.center, modifier = Modifier.fillMaxSize())
 
+        // A disc slides out of the case's side, so the case moves left to keep the two in the middle.
+        val shape = remember(playing.id) { mediaShape(playing.platformId) }
+        val caseShift: () -> Float = { if (shape?.disc == true) slide.value * rest.width * 0.24f else 0f }
+
+        // The disc or cartridge, drawn before the case so it comes out from behind it.
+        if (shape != null) {
+            val photo = remember(playing.id) { discPhoto(playing.id) }
+            val pieceH = rest.height * shape.scale
+            val pieceW = pieceH * shape.aspect
+            // Discs turn, a step at a time like the rest of the theme's motion.
+            val tick = LocalRetroTick.current
+            GameMediaPiece(
+                game = playing,
+                shape = shape,
+                photo = photo,
+                spin = { (retroMillis(tick.value) % 2400L) / 2400f * 360f },
+                modifier = Modifier
+                    .size(with(density) { pieceW.toDp() }, with(density) { pieceH.toDp() })
+                    .graphicsLayer {
+                        val s = slide.value
+                        alpha = if (s > 0.01f) 1f else 0f
+                        val startX = rest.center.x - pieceW / 2f
+                        val startY = rest.center.y - pieceH / 2f
+                        if (shape.disc) {
+                            // Out of the right side, a little over half of it showing.
+                            val endX = rest.right - caseShift() - pieceW * 0.42f
+                            translationX = lerp(startX, endX, s)
+                            translationY = startY
+                        } else {
+                            // Up out of the top, half of a cartridge (more of a small card) showing.
+                            val showing = if (shape == MediaShape.CARD) 0.62f else 0.5f
+                            translationX = startX
+                            translationY = lerp(startY, rest.top - pieceH * showing, s)
+                        }
+                    },
+            )
+        }
+
         // The flying case. Its size is fixed (the rest size) and scaled, so nothing is laid out again per frame.
         GameBox3D(
             game = playing,
@@ -162,7 +215,7 @@ fun RetroLaunchOverlay(active: Boolean, game: Game?, modifier: Modifier = Modifi
                     val cx = lerp(from.center.x, rest.center.x, t)
                     val cy = lerp(from.center.y, rest.center.y, t)
                     val scale = lerp(from.height / rest.height, 1f, t)
-                    translationX = cx - rest.width / 2f
+                    translationX = cx - rest.width / 2f - caseShift()
                     translationY = cy - rest.height / 2f
                     scaleX = scale
                     scaleY = scale

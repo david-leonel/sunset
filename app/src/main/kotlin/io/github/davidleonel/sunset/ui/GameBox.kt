@@ -1,11 +1,5 @@
 package io.github.davidleonel.sunset.ui
 
-import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -18,9 +12,12 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -42,6 +39,7 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import io.github.davidleonel.sunset.data.Game
 import kotlin.math.PI
+import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.roundToInt
 
@@ -68,8 +66,28 @@ fun GameBox3D(
     game: Game,
     angle: () -> Float,
     modifier: Modifier = Modifier,
+    /**
+     * The back of the case, for angles past 90 degrees (the case turned around). Seen from behind, a
+     * case is the same box turned by 180 degrees less, with the back where the front was and the
+     * spine and the open edge changing sides, so it is drawn that way.
+     */
+    back: (@Composable () -> Unit)? = null,
     front: @Composable () -> Unit,
 ) {
+    val currentAngle by rememberUpdatedState(angle)
+    // Only crossing 90 degrees recomposes (to swap the faces); turning itself is read in the layers.
+    val turned by remember(back != null) {
+        derivedStateOf { back != null && abs(normalizedAngle(currentAngle())) > 90f }
+    }
+    // The angle the faces are drawn at: seen from the front, or from behind.
+    val facing: () -> Float = {
+        val a = normalizedAngle(angle())
+        when {
+            back == null || abs(a) <= 90f -> a
+            a > 0f -> a - 180f
+            else -> a + 180f
+        }
+    }
     // A flat shadow on the floor under the case, in pixel steps. It doesn't turn with the case.
     val floor = Modifier.drawBehind {
         val u = 3.dp.toPx().roundToInt().toFloat()
@@ -83,50 +101,51 @@ fun GameBox3D(
         // Far enough that a case turned halfway still looks like a box, not a wedge.
         val camera = 18f
 
-        // The spine, folded back from the front's left edge.
+        // The face on the left: the spine, folded back from the front's left edge (seen from behind,
+        // the open edge is on the left instead).
         Box(
             Modifier
                 .offset(x = -depth)
                 .width(depth)
                 .fillMaxHeight()
                 .graphicsLayer {
-                    val a = angle()
+                    val a = facing()
                     alpha = if (a > 0.5f) 1f else 0f
                     rotationY = a - FOLD
                     transformOrigin = TransformOrigin(1f, 0.5f)
                     translationX = recentre(a, width.toPx())
                     cameraDistance = camera * density
                 },
-        ) { Spine(game) }
+        ) { if (turned) CaseEdge() else Spine(game) }
 
-        // The case's other edge, folded back from the front's right edge.
+        // The face on the right: the case's open edge, folded back from the front's right edge.
         Box(
             Modifier
                 .offset(x = width)
                 .width(depth)
                 .fillMaxHeight()
                 .graphicsLayer {
-                    val a = angle()
+                    val a = facing()
                     alpha = if (a < -0.5f) 1f else 0f
                     rotationY = a + FOLD
                     transformOrigin = TransformOrigin(0f, 0.5f)
                     translationX = recentre(a, width.toPx())
                     cameraDistance = camera * density
                 },
-        ) { CaseEdge() }
+        ) { if (turned) Spine(game) else CaseEdge() }
 
         Box(
             Modifier
                 .fillMaxSize()
                 .graphicsLayer {
-                    val a = angle()
+                    val a = facing()
                     rotationY = a
                     // The edge the side face hangs from, so both share one perspective.
                     transformOrigin = TransformOrigin(if (a >= 0f) 0f else 1f, 0.5f)
                     translationX = recentre(a, width.toPx())
                     cameraDistance = camera * density
                 },
-        ) { front() }
+        ) { if (turned && back != null) back() else front() }
     }
 }
 
@@ -209,13 +228,26 @@ fun caseAngle(offset: Float): Float = -34f * offset.coerceIn(-1.3f, 1.3f)
  */
 @Composable
 fun rememberCaseSway(): State<Float> {
-    val transition = rememberInfiniteTransition(label = "caseSway")
-    return transition.animateFloat(
-        initialValue = 10f,
-        targetValue = 26f,
-        animationSpec = infiniteRepeatable(tween(durationMillis = 3500, easing = FastOutSlowInEasing), RepeatMode.Reverse),
-        label = "swayAngle",
-    )
+    // With animations off the case is held still, halfway through its swing.
+    if (!LocalAnimations.current) return remember { mutableFloatStateOf(18f) }
+    // Stepped by the theme's clock, like the background: 15 small steps a second instead of a
+    // redraw on every display frame. Eased at both ends, as a swing slows before it turns.
+    val tick = LocalRetroTick.current
+    return remember(tick) {
+        derivedStateOf {
+            val t = (retroMillis(tick.value) % SWAY_PERIOD_MS).toFloat() / SWAY_PERIOD_MS
+            18f - 8f * cos(2f * PI.toFloat() * t)
+        }
+    }
+}
+
+/** One swing there and back, in milliseconds. */
+private const val SWAY_PERIOD_MS = 7000L
+
+/** [a] in degrees, brought into -180..180. */
+private fun normalizedAngle(a: Float): Float {
+    val r = ((a + 180f) % 360f + 360f) % 360f - 180f
+    return if (r == -180f) 180f else r
 }
 
 /**

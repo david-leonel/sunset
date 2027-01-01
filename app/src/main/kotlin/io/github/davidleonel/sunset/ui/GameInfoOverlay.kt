@@ -4,6 +4,7 @@ import android.text.format.DateUtils
 import android.text.format.Formatter
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
@@ -46,6 +47,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
@@ -54,7 +56,10 @@ import androidx.compose.ui.unit.dp
 import io.github.davidleonel.sunset.data.DetailsResult
 import io.github.davidleonel.sunset.data.Game
 import io.github.davidleonel.sunset.data.GameKind
+import io.github.davidleonel.sunset.data.GameMedia
 import io.github.davidleonel.sunset.data.Platforms
+import io.github.davidleonel.sunset.data.RaResult
+import io.github.davidleonel.sunset.data.formatPlayTime
 import java.io.File
 import java.text.DateFormat
 import java.util.Date
@@ -77,6 +82,19 @@ fun GameInfoOverlay(
     collectionNames: List<String>,
     /** Descriptions and videos from ScreenScraper, or null where they are off. */
     details: DetailsActions?,
+    /** RetroAchievements, or null where there is no Achievements tab (not signed in, or no such console). */
+    achievements: AchievementsActions?,
+    /** The tab showing: 0 About, 1 Achievements (L1 / R1, or a tap on its name). */
+    tab: Int,
+    onTab: (Int) -> Unit,
+    /** Manuals and the box's pictures. */
+    case: CaseActions,
+    /** The case is turned around to show its back (left / right, or a tap on it). */
+    turned: Boolean,
+    onTurn: () -> Unit,
+    /** Opens the manual (Select, or a tap on its button); [manualLoading] while it downloads. */
+    onManual: () -> Unit,
+    manualLoading: Boolean,
     scroll: ScrollState,
     swapAB: Boolean,
     onClose: () -> Unit,
@@ -94,6 +112,24 @@ fun GameInfoOverlay(
         val actions = details ?: return@LaunchedEffect
         val found = actions.details(game).also { result = it }.details?.takeIf { it.found } ?: return@LaunchedEffect
         video = actions.video(game, found)
+    }
+    // The back of the box from ScreenScraper, and its disc (for the launch), once the details are in.
+    var backPhoto by remember(game.id) { mutableStateOf<File?>(null) }
+    LaunchedEffect(game.id, result) {
+        val found = result?.details?.takeIf { it.found } ?: return@LaunchedEffect
+        val actions = details ?: return@LaunchedEffect
+        backPhoto = actions.media(game, found, GameMedia.BACK)
+        // Only downloaded here; the launch animation finds it later.
+        val _ = actions.media(game, found, GameMedia.DISC)
+    }
+    // Whether there is a manual: the user's own, or ScreenScraper's (known once the details are in).
+    var hasManual by remember(game.id) { mutableStateOf(false) }
+    LaunchedEffect(game.id, result) { hasManual = case.hasManual(game) }
+    val turn by animateFloatAsState(if (turned) 180f else 0f, tween(durationMillis = 650, easing = FastOutSlowInEasing), label = "turn")
+    // The user's achievements in it: the last read at once, read again if that is old.
+    var achievementsResult by remember(game.id) { mutableStateOf<RaResult?>(null) }
+    LaunchedEffect(game.id, achievements) {
+        achievementsResult = achievements?.load?.invoke(game, false)
     }
     // The file's size is read from storage, so off the main thread.
     var fileSize by remember(game.id) { mutableStateOf<Long?>(null) }
@@ -117,6 +153,10 @@ fun GameInfoOverlay(
         add("Plays with" to playsWith)
         add("Last played" to if (game.lastPlayed <= 0L) "Never" else
             DateUtils.getRelativeTimeSpanString(game.lastPlayed, System.currentTimeMillis(), DateUtils.MINUTE_IN_MILLIS).toString())
+        add(
+            "Play time" to if (game.playCount == 0) "Not timed yet" else
+                formatPlayTime(game.playTimeMs) + ", " + if (game.playCount == 1) "1 session" else "${game.playCount} sessions",
+        )
         add("Added" to DateFormat.getDateInstance(DateFormat.MEDIUM).format(Date(game.addedAt)))
         when (game.kind) {
             GameKind.ROM -> {
@@ -153,32 +193,54 @@ fun GameInfoOverlay(
             .pointerInput(Unit) { detectTapGestures { } }
         val body: @Composable () -> Unit = {
             Row(Modifier.fillMaxSize().padding(16.dp)) {
-                // The game itself: its video in the TV, or its case.
-                BoxWithConstraints(Modifier.weight(0.42f).fillMaxHeight(), contentAlignment = Alignment.Center) {
-                    val shown = video
-                    when {
-                        shown != null && retro -> RetroTv(shown, Modifier.fillMaxWidth())
-                        shown != null -> GameVideo(
-                            shown,
-                            Modifier.fillMaxWidth().aspectRatio(4f / 3f).clip(RoundedCornerShape(16.dp)).background(Color.Black),
-                        )
-                        else -> {
-                            val coverHeight = minOf(maxHeight, maxWidth * 1.3f)
-                            val sway = if (retro) rememberCaseSway() else null
-                            val card: @Composable () -> Unit = {
-                                GameCard(
-                                    game = game,
-                                    onClick = {},
-                                    onLongClick = {},
-                                    dim = { 0f },
-                                    inCase = retro,
-                                    modifier = Modifier.fillMaxSize(),
-                                )
+                // The game itself: its video in the TV, or its case, which left / right turn around.
+                Column(Modifier.weight(0.42f).fillMaxHeight(), horizontalAlignment = Alignment.CenterHorizontally) {
+                    BoxWithConstraints(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+                        val shown = video.takeIf { !turned && turn < 1f }
+                        when {
+                            shown != null && retro -> RetroTv(shown, Modifier.fillMaxWidth())
+                            shown != null -> GameVideo(
+                                shown,
+                                Modifier.fillMaxWidth().aspectRatio(4f / 3f).clip(RoundedCornerShape(16.dp)).background(Color.Black),
+                            )
+                            else -> {
+                                val coverHeight = minOf(maxHeight, maxWidth * 1.3f)
+                                val sway = if (retro) rememberCaseSway() else null
+                                val card: @Composable () -> Unit = {
+                                    GameCard(
+                                        game = game,
+                                        onClick = onTurn,
+                                        onLongClick = {},
+                                        dim = { 0f },
+                                        inCase = retro,
+                                        modifier = Modifier.fillMaxSize(),
+                                    )
+                                }
+                                val back: @Composable () -> Unit = {
+                                    BackCover(
+                                        game,
+                                        found,
+                                        backPhoto,
+                                        Modifier.clip(if (retro) RectangleShape else MaterialTheme.shapes.extraLarge).clickable(onClick = onTurn),
+                                    )
+                                }
+                                val size = Modifier.height(coverHeight).aspectRatio(2f / 3f)
+                                if (retro) {
+                                    GameBox3D(game, angle = { (sway?.value ?: 0f) + turn }, modifier = size, back = back) { card() }
+                                } else {
+                                    // Modern: a flat card, flipped over.
+                                    Box(
+                                        size.graphicsLayer {
+                                            rotationY = if (turn <= 90f) turn else turn - 180f
+                                            cameraDistance = 16f * density
+                                        },
+                                    ) { if (turn <= 90f) card() else back() }
+                                }
                             }
-                            val size = Modifier.height(coverHeight).aspectRatio(2f / 3f)
-                            if (retro) GameBox3D(game, angle = { sway?.value ?: 0f }, modifier = size) { card() }
-                            else Box(size) { card() }
                         }
+                    }
+                    Box(Modifier.padding(top = 8.dp).clip(RoundedCornerShape(8.dp)).clickable(onClick = onTurn).padding(4.dp)) {
+                        Hint(listOf("Left", "Right"), if (turned) "Front of the box" else "Back of the box")
                     }
                 }
                 Spacer(Modifier.width(24.dp))
@@ -214,31 +276,48 @@ fun GameInfoOverlay(
                             else Icon(Icons.Default.Favorite, contentDescription = "Favorite", tint = MaterialTheme.colorScheme.primary)
                         }
                     }
-                    if (facts.isNotEmpty()) InfoGrid(facts, Modifier.padding(top = 12.dp))
-                    // The description takes the room that is left and scrolls (up / down on the D-pad).
-                    Column(
-                        Modifier
-                            .weight(1f)
-                            .fillMaxWidth()
-                            .padding(top = 12.dp)
-                            .verticalScroll(scroll),
-                    ) {
-                        val description = found?.description
-                        val note = when {
-                            description != null -> null
-                            details == null -> "Sign in to ScreenScraper in Settings for the description and a video."
-                            result == null -> "Looking this game up..."
-                            result?.error != null -> result?.error
-                            found != null -> "No description on ScreenScraper yet."
-                            else -> "ScreenScraper doesn't know this game."
-                        }
-                        Text(
-                            description ?: note.orEmpty(),
-                            style = MaterialTheme.typography.bodyLarge,
-                            color = if (description != null) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
+                    if (achievements != null) {
+                        val count = achievementsResult?.progress?.let { "${it.earned}/${it.achievements.size}" }
+                        InfoTabs(
+                            names = listOf("About", if (count != null) "Achievements $count" else "Achievements"),
+                            selected = tab,
+                            onSelect = onTab,
+                            modifier = Modifier.padding(top = 12.dp),
                         )
                     }
-                    InfoGrid(library, Modifier.padding(top = 12.dp))
+                    if (tab == 1 && achievements != null) {
+                        AchievementsTab(
+                            achievementsResult,
+                            Modifier.weight(1f).fillMaxWidth().padding(top = 12.dp).verticalScroll(scroll),
+                        )
+                    } else {
+                        // The facts, the description and the library details scroll as one (up / down on
+                        // the D-pad), so a long description or a deep folder never squeezes the others.
+                        Column(
+                            Modifier
+                                .weight(1f)
+                                .fillMaxWidth()
+                                .padding(top = 12.dp)
+                                .verticalScroll(scroll),
+                        ) {
+                            if (facts.isNotEmpty()) InfoGrid(facts, Modifier.padding(bottom = 12.dp))
+                            val description = found?.description
+                            val note = when {
+                                description != null -> null
+                                details == null -> "Sign in to ScreenScraper in Settings for the description and a video."
+                                result == null -> "Looking this game up..."
+                                result?.error != null -> result?.error
+                                found != null -> "No description on ScreenScraper yet."
+                                else -> "ScreenScraper doesn't know this game."
+                            }
+                            Text(
+                                description ?: note.orEmpty(),
+                                style = MaterialTheme.typography.bodyLarge,
+                                color = if (description != null) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            InfoGrid(library, Modifier.padding(top = 12.dp))
+                        }
+                    }
                     // The buttons, which are also what to tap on the touch screen.
                     Row(
                         Modifier.fillMaxWidth().padding(top = 12.dp),
@@ -248,6 +327,7 @@ fun GameInfoOverlay(
                         ActionHint(if (swapAB) "B" else "A", "Play", onPlay)
                         ActionHint("X", "Edit", onEdit)
                         ActionHint("Y", if (game.favorite) "Unfavorite" else "Favorite", onToggleFavorite)
+                        if (hasManual) ActionHint("Select", if (manualLoading) "Loading manual..." else "Manual", onManual)
                         ActionHint(if (swapAB) "A" else "B", "Close", onClose)
                     }
                 }
@@ -266,6 +346,47 @@ fun GameInfoOverlay(
                 }
             }
         }
+    }
+}
+
+/**
+ * The tab names with L1 / R1 beside them: the selected one in a marigold tag (Retro) or a filled
+ * pill (Modern). Each can be tapped.
+ */
+@Composable
+private fun InfoTabs(names: List<String>, selected: Int, onSelect: (Int) -> Unit, modifier: Modifier = Modifier) {
+    val retro = LocalRetro.current
+    Row(modifier, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Hint(listOf("L1"), null)
+        names.forEachIndexed { index, name ->
+            val on = index == selected
+            val shape = if (retro) RetroCardShape else RoundedCornerShape(50)
+            Box(
+                Modifier
+                    .clip(shape)
+                    .background(
+                        when {
+                            !on -> Color.Transparent
+                            retro -> RetroTheme.Marigold
+                            else -> MaterialTheme.colorScheme.secondaryContainer
+                        },
+                    )
+                    .clickable { onSelect(index) }
+                    .padding(horizontal = 12.dp, vertical = 6.dp),
+            ) {
+                Text(
+                    name,
+                    style = if (retro) RetroTheme.label(9) else MaterialTheme.typography.labelLarge,
+                    color = when {
+                        on && retro -> RetroTheme.Ink
+                        on -> MaterialTheme.colorScheme.onSecondaryContainer
+                        else -> MaterialTheme.colorScheme.onSurfaceVariant
+                    },
+                    maxLines = 1,
+                )
+            }
+        }
+        Hint(listOf("R1"), null)
     }
 }
 

@@ -139,8 +139,17 @@ fun SettingsScreen(
     savedDetails: SavedDetails,
     onRefreshSavedDetails: () -> Unit,
     onClearSavedDetails: () -> Unit,
+    sounds: Boolean,
+    onSounds: (Boolean) -> Unit,
+    soundVolume: Float,
+    onSoundVolume: (Float) -> Unit,
+    vibration: Boolean,
+    onVibration: (Boolean) -> Unit,
+    raUser: String?,
+    onSetRaAccount: (user: String, key: String) -> Unit,
 ) {
     var showAccountDialog by remember { mutableStateOf(false) }
+    var showRaDialog by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) { onRefreshSavedDetails() }
     var showSortDialog by remember { mutableStateOf(false) }
     var showEmulatorStatus by remember { mutableStateOf(false) }
@@ -310,6 +319,20 @@ fun SettingsScreen(
                 )
             }
 
+            item { SectionHeader("RetroAchievements") }
+            item {
+                ListItem(
+                    headlineContent = { Text("RetroAchievements account") },
+                    supportingContent = {
+                        Text(
+                            if (raUser != null) "Signed in as $raUser. Tap to change or sign out"
+                            else "Not set. Sign in to see your achievements for each game in the game info (Groups), and your progress in the bottom info bar",
+                        )
+                    },
+                    modifier = Modifier.clickable { showRaDialog = true },
+                )
+            }
+
             item { SectionHeader("Apps") }
             item {
                 ListItem(
@@ -415,10 +438,16 @@ fun SettingsScreen(
                 )
             }
             item {
-                val canAnimate = backgroundStyle == BackgroundStyle.SHAPES || backgroundStyle == BackgroundStyle.WAVES
+                // In Retro the game case in focus sways too, whatever the background.
+                val canAnimate = retro || backgroundStyle == BackgroundStyle.SHAPES || backgroundStyle == BackgroundStyle.WAVES
                 ListItem(
-                    headlineContent = { Text("Animate background") },
-                    supportingContent = { Text("Slow drifting motion. Turn off to save battery.") },
+                    headlineContent = { Text("Animations") },
+                    supportingContent = {
+                        Text(
+                            if (retro) "The moving background and the swaying game case. Turn off to save battery."
+                            else "Slow drifting background. Turn off to save battery.",
+                        )
+                    },
                     trailingContent = { Switch(checked = animateBackground, onCheckedChange = null, enabled = canAnimate) },
                     modifier = Modifier
                         .alpha(if (canAnimate) 1f else 0.5f)
@@ -488,6 +517,43 @@ fun SettingsScreen(
                     supportingContent = { Text("A confirms by default. Turn on if your device's A/B are swapped.") },
                     trailingContent = { Switch(checked = swapAB, onCheckedChange = null) },
                     modifier = Modifier.clickable { onSwapAB(!swapAB) },
+                )
+            }
+
+            item { SectionHeader("Sounds & vibration") }
+            item {
+                ListItem(
+                    headlineContent = { Text("Menu sounds") },
+                    supportingContent = {
+                        Text(if (retro) "8-bit blips as you move, pick and go back, and a jingle when a game starts" else "Soft ticks as you move, pick and go back")
+                    },
+                    trailingContent = { Switch(checked = sounds, onCheckedChange = null) },
+                    modifier = Modifier.clickable { onSounds(!sounds) },
+                )
+            }
+            if (sounds) {
+                item {
+                    ListItem(
+                        headlineContent = { Text("Sound volume") },
+                        supportingContent = {
+                            Slider(
+                                value = soundVolume,
+                                onValueChange = onSoundVolume,
+                                valueRange = 0.1f..1f,
+                                // A sample at the new level.
+                                onValueChangeFinished = { Feedback.play(Cue.SELECT) },
+                            )
+                        },
+                        trailingContent = { Text("${(soundVolume * 100).toInt()}%") },
+                    )
+                }
+            }
+            item {
+                ListItem(
+                    headlineContent = { Text("Vibration") },
+                    supportingContent = { Text("A short buzz with each sound, if the device can vibrate") },
+                    trailingContent = { Switch(checked = vibration, onCheckedChange = null) },
+                    modifier = Modifier.clickable { onVibration(!vibration) },
                 )
             }
 
@@ -640,6 +706,46 @@ fun SettingsScreen(
                 TextButton(onClick = { onSetScreenScraperAccount(userText, passwordText); showAccountDialog = false }) { Text("Save") }
             },
             dismissButton = { TextButton(onClick = { showAccountDialog = false }) { Text("Cancel") } },
+        )
+    }
+
+    if (showRaDialog) {
+        var userText by remember { mutableStateOf(raUser.orEmpty()) }
+        var keyText by remember { mutableStateOf("") }
+        AlertDialog(
+            onDismissRequest = { showRaDialog = false },
+            title = { Text("RetroAchievements account") },
+            text = {
+                Column {
+                    Text(
+                        "Enter your RetroAchievements user name and your web API key: on retroachievements.org, open " +
+                            "Settings, then Keys, and copy the Web API Key. Sunset only reads your progress with it. The key stays " +
+                            "on this device and isn't in backups. Leave the user name empty and save to sign out.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    OutlinedTextField(
+                        value = userText,
+                        onValueChange = { userText = it },
+                        label = { Text("User name") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth().padding(top = 12.dp),
+                    )
+                    OutlinedTextField(
+                        value = keyText,
+                        onValueChange = { keyText = it },
+                        label = { Text("Web API key") },
+                        singleLine = true,
+                        visualTransformation = PasswordVisualTransformation(),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                        modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { onSetRaAccount(userText, keyText); showRaDialog = false }) { Text("Save") }
+            },
+            dismissButton = { TextButton(onClick = { showRaDialog = false }) { Text("Cancel") } },
         )
     }
 

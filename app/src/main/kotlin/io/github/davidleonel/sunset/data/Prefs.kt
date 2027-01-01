@@ -65,6 +65,30 @@ class Prefs(context: Context) {
         get() = sp.getBoolean("bg_animate", true)
         set(value) = sp.edit().putBoolean("bg_animate", value).apply()
 
+    /** The RetroAchievements account: the user name and their web API key (from the site's control panel). */
+    var raUser: String?
+        get() = sp.getString("ra_user", null)
+        set(value) = sp.edit().apply { if (value == null) remove("ra_user") else putString("ra_user", value) }.apply()
+
+    var raKey: String?
+        get() = sp.getString("ra_key", null)
+        set(value) = sp.edit().apply { if (value == null) remove("ra_key") else putString("ra_key", value) }.apply()
+
+    /** Menu sounds (see ui/Feedback). */
+    var sounds: Boolean
+        get() = sp.getBoolean("sounds", true)
+        set(value) = sp.edit().putBoolean("sounds", value).apply()
+
+    /** Their volume, 0 to 1, on top of the device's media volume. */
+    var soundVolume: Float
+        get() = sp.getFloat("sound_volume", 0.6f)
+        set(value) = sp.edit().putFloat("sound_volume", value).apply()
+
+    /** A short vibration with each sound. */
+    var vibration: Boolean
+        get() = sp.getBoolean("vibration", true)
+        set(value) = sp.edit().putBoolean("vibration", value).apply()
+
     var menuStyle: MenuStyle
         get() = runCatching { MenuStyle.valueOf(sp.getString("menu_style", "") ?: "") }
             .getOrDefault(MenuStyle.CAROUSEL)
@@ -222,7 +246,7 @@ class Prefs(context: Context) {
 
     private companion object {
         /** Secrets stay on the device: a backup file can end up in a chat or a cloud drive. */
-        val KEPT_ON_RESTORE = setOf("steamgriddb_key", "ss_user", "ss_password")
+        val KEPT_ON_RESTORE = setOf("steamgriddb_key", "ss_user", "ss_password", "ra_user", "ra_key")
         val EXCLUDED_FROM_BACKUP = KEPT_ON_RESTORE + setOf("art_tried", "hero_tried")
     }
 
