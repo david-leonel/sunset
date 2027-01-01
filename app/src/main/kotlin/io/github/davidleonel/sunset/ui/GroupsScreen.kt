@@ -84,11 +84,13 @@ import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.util.lerp
 import io.github.davidleonel.sunset.data.CollectionInfo
 import io.github.davidleonel.sunset.data.Emulators
@@ -188,7 +190,7 @@ private fun LayoutCoordinates.toAnchor(): MenuAnchor {
 }
 
 /** An open pop-up menu, with its anchor in this screen's own coordinates. */
-private class OpenMenu(val entries: List<MenuEntry>, val anchor: MenuAnchor)
+private class OpenMenu(val title: String, val entries: List<MenuEntry>, val anchor: MenuAnchor)
 
 /**
  * The Groups menu style. The top bar never scrolls away: the view menu (Emulation, Recomps, Android),
@@ -254,6 +256,7 @@ fun GroupsScreen(
 ) {
     val focus = remember { FocusRequester() }
     val scope = rememberCoroutineScope()
+    val retro = LocalRetro.current
     var filter by rememberSaveable { mutableStateOf<String?>(null) }
     var editing by remember { mutableStateOf<Game?>(null) }
     val chipListState = rememberLazyListState()
@@ -411,9 +414,9 @@ fun GroupsScreen(
         scope.launch { pager.animateScrollToPage(target) }
     }
 
-    fun showMenu(entries: List<MenuEntry>, anchor: MenuAnchor, highlighted: Int) {
+    fun showMenu(title: String, entries: List<MenuEntry>, anchor: MenuAnchor, highlighted: Int) {
         menuIndex = highlighted.coerceIn(0, entries.lastIndex)
-        menu = OpenMenu(entries, anchor.relativeTo(rootOffset))
+        menu = OpenMenu(title, entries, anchor.relativeTo(rootOffset))
     }
 
     fun choose(entry: MenuEntry) {
@@ -428,6 +431,7 @@ fun GroupsScreen(
     }
 
     fun openViewMenu() = showMenu(
+        "View",
         LibraryView.entries.map { option -> MenuEntry(option.label, option == view) { pick(option) } },
         viewButtonAnchor,
         view.ordinal,
@@ -442,6 +446,7 @@ fun GroupsScreen(
     }
 
     fun openSortMenu(group: GameGroup, anchor: MenuAnchor) = showMenu(
+        "Sort",
         SortOrder.entries.map { order -> MenuEntry(order.label, order == group.sort) { setSort(group, order) } },
         anchor,
         SortOrder.entries.indexOf(group.sort),
@@ -452,7 +457,7 @@ fun GroupsScreen(
     fun openConsoleMenu(group: GameGroup, collapsed: Boolean) {
         val entries = listOf(MenuEntry(if (collapsed) "Expand" else "Collapse", false) { onGroupCollapsed(group.id, !collapsed) }) +
             SortOrder.entries.map { order -> MenuEntry("Sort: ${order.label}", order == group.sort) { setSort(group, order) } }
-        showMenu(entries, headerAnchors[group.id] ?: viewButtonAnchor, 0)
+        showMenu(group.title, entries, headerAnchors[group.id] ?: viewButtonAnchor, 0)
     }
 
     fun cycleFilter(step: Int) {
@@ -604,7 +609,23 @@ fun GroupsScreen(
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
                                 items(pillIds, key = { it }) { id ->
-                                    FilterChip(
+                                    if (retro) RetroButton(
+                                        onClick = { filter = if (activeFilter == id) null else id },
+                                        selected = activeFilter == id,
+                                    ) { color ->
+                                        PixelIcon(
+                                            if (id == FAVORITES_FILTER) PixelIcons.Heart else PixelIcons.List,
+                                            if (id == FAVORITES_FILTER && activeFilter != id) RetroTheme.Tomato else color,
+                                            Modifier.size(width = 14.dp, height = 12.dp),
+                                        )
+                                        Text(
+                                            filterLabel(id, collections),
+                                            style = MaterialTheme.typography.titleSmall,
+                                            color = color,
+                                            maxLines = 1,
+                                            modifier = Modifier.padding(start = 8.dp),
+                                        )
+                                    } else FilterChip(
                                         selected = activeFilter == id,
                                         // Tapping the selected pill again shows everything.
                                         onClick = { filter = if (activeFilter == id) null else id },
@@ -627,12 +648,18 @@ fun GroupsScreen(
                     }
                 }
                 if (scanning) {
-                    CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
+                    if (retro) RetroLoader() else CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
                     Spacer(Modifier.width(8.dp))
                 }
                 // No Apps button here: the Android view in the menu shows the apps.
-                IconButton(onClick = onOpenSettings) {
-                    Icon(Icons.Default.Settings, contentDescription = "Settings")
+                if (retro) {
+                    RetroButton(onClick = onOpenSettings, modifier = Modifier.padding(end = 12.dp)) { color ->
+                        PixelIcon(PixelIcons.Gear, color, Modifier.size(22.dp))
+                    }
+                } else {
+                    IconButton(onClick = onOpenSettings) {
+                        Icon(Icons.Default.Settings, contentDescription = "Settings")
+                    }
                 }
             }
 
@@ -645,8 +672,8 @@ fun GroupsScreen(
                             contentAlignment = Alignment.CenterStart,
                         ) {
                             Text(
-                                "Apps",
-                                style = MaterialTheme.typography.titleMedium,
+                                if (retro) "APPS" else "Apps",
+                                style = groupTitleStyle(),
                                 color = MaterialTheme.colorScheme.onSurface,
                             )
                         }
@@ -719,7 +746,16 @@ fun GroupsScreen(
             if (showHints) HintBar(swapAB = swapAB, consoleMenu = hasGames)
         }
 
-        jumpLabel?.let { label ->
+        if (retro) jumpLabel?.let { label ->
+            Box(
+                Modifier
+                    .align(Alignment.Center)
+                    .pixelPanel(fill = RetroTheme.Marigold, outline = Color(0xFFD98B14), unit = 4.dp, light = Color(0xFFF8C463), dark = Color(0xFFE0931C))
+                    .padding(horizontal = 32.dp, vertical = 16.dp),
+            ) {
+                Text(label, style = MaterialTheme.typography.displayMedium, color = RetroTheme.Ink)
+            }
+        } else jumpLabel?.let { label ->
             Surface(
                 modifier = Modifier.align(Alignment.Center),
                 shape = MaterialTheme.shapes.extraLarge,
@@ -739,6 +775,8 @@ fun GroupsScreen(
             // A tap anywhere outside the menu closes it, and doesn't reach the games underneath.
             Box(Modifier.fillMaxSize().pointerInput(Unit) { detectTapGestures { menu = null } })
             PopupMenu(
+                title = open.title,
+                onClose = { menu = null },
                 entries = open.entries,
                 highlighted = menuIndex,
                 onPick = ::choose,
@@ -792,6 +830,38 @@ private fun Modifier.anchoredTo(anchor: MenuAnchor): Modifier = layout { measura
  */
 @Composable
 private fun GameInfoBar(console: String, title: String, modifier: Modifier = Modifier) {
+    if (LocalRetro.current) {
+        // Retro: a text box from an old RPG, the console in a marigold tag and the title after it.
+        Row(
+            modifier
+                .fillMaxWidth()
+                .padding(start = 16.dp, end = 20.dp, top = 8.dp, bottom = 10.dp)
+                .height(52.dp)
+                .pixelPanel(
+                    fill = RetroTheme.Paper.copy(alpha = 0.95f),
+                    outline = RetroTheme.Khaki,
+                    unit = 3.dp,
+                    light = Color.White,
+                    dark = Color(0xFFEFE2AE),
+                )
+                .padding(horizontal = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            RetroTag(Modifier.height(32.dp)) {
+                Text(console.uppercase(), style = RetroTheme.label(12), color = RetroTheme.Ink, maxLines = 1)
+            }
+            PixelIcon(PixelIcons.ArrowRight, RetroTheme.Tomato, Modifier.padding(start = 14.dp).size(width = 8.dp, height = 14.dp))
+            Text(
+                title,
+                style = MaterialTheme.typography.titleMedium.copy(fontSize = 21.sp),
+                color = RetroTheme.Deep,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.padding(start = 10.dp),
+            )
+        }
+        return
+    }
     Row(
         modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -826,6 +896,21 @@ private fun ViewMenuButton(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    if (LocalRetro.current) {
+        // Marigold with the moving brackets while the D-pad is on it.
+        RetroButton(onClick = onClick, modifier = modifier, selected = focused, focused = focused) { color ->
+            PixelIcon(PixelIcons.Menu, color, Modifier.size(width = 21.dp, height = 15.dp))
+            Text(
+                view.label.uppercase(),
+                style = RetroTheme.label(12),
+                color = color,
+                maxLines = 1,
+                modifier = Modifier.padding(start = 12.dp, end = 10.dp),
+            )
+            PixelIcon(PixelIcons.ArrowDown, color, Modifier.size(width = 14.dp, height = 8.dp))
+        }
+        return
+    }
     Surface(
         onClick = onClick,
         modifier = modifier,
@@ -853,11 +938,18 @@ private fun ViewMenuButton(
 /** A small menu drawn inside the screen. [highlighted] is the row the D-pad is on; checked rows get a tick. */
 @Composable
 private fun PopupMenu(
+    /** Shown in the window's title bar in the Retro theme. */
+    title: String,
+    onClose: () -> Unit,
     entries: List<MenuEntry>,
     highlighted: Int,
     onPick: (MenuEntry) -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    if (LocalRetro.current) {
+        RetroMenuWindow(title, onClose, entries, highlighted, onPick, modifier)
+        return
+    }
     Surface(
         modifier = modifier,
         shape = MaterialTheme.shapes.large,
@@ -890,6 +982,92 @@ private fun PopupMenu(
         }
     }
 }
+
+/**
+ * The Retro theme's pop-up menu: a window from an old OS, with a teal title bar and its "- + x"
+ * buttons (x closes it), a marigold row with a blinking arrow where the D-pad is, and pixel ticks.
+ */
+@Composable
+private fun RetroMenuWindow(
+    title: String,
+    onClose: () -> Unit,
+    entries: List<MenuEntry>,
+    highlighted: Int,
+    onPick: (MenuEntry) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val blink = rememberBlink()
+    Column(
+        modifier
+            .widthIn(min = 300.dp)
+            .width(IntrinsicSize.Max)
+            .pixelPanel(fill = RetroTheme.Paper, outline = RetroTheme.Khaki, unit = 3.dp),
+    ) {
+        Row(
+            Modifier.fillMaxWidth().height(40.dp).background(RetroTheme.Teal).padding(start = 12.dp, end = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(title.uppercase(), style = RetroTheme.label(12), color = RetroTheme.Ink, maxLines = 1, modifier = Modifier.weight(1f))
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.padding(start = 16.dp)) {
+                listOf(PixelIcons.Minus, PixelIcons.Plus, PixelIcons.Cross).forEach { glyph ->
+                    Box(
+                        Modifier
+                            .size(28.dp)
+                            .pixelPanel(
+                                fill = RetroTheme.Paper,
+                                outline = Color(0xFF1E8C77),
+                                shadow = null,
+                                unit = 2.dp,
+                                light = Color.White,
+                                dark = Color(0xFFEFE2AE),
+                            )
+                            .then(if (glyph === PixelIcons.Cross) Modifier.clickable(onClick = onClose) else Modifier),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        PixelIcon(glyph, RetroTheme.Deep, Modifier.size(10.dp))
+                    }
+                }
+            }
+        }
+        // The line under the title bar.
+        Box(Modifier.fillMaxWidth().height(3.dp).background(Color(0xFF1E8C77)))
+        Column(Modifier.padding(6.dp)) {
+            entries.forEachIndexed { index, entry ->
+                val on = index == highlighted
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .background(if (on) RetroTheme.Marigold else Color.Transparent)
+                        .clickable { onPick(entry) }
+                        .padding(horizontal = 10.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    // Room for the arrow on every row, so the labels line up.
+                    Box(Modifier.size(width = 14.dp, height = 20.dp), contentAlignment = Alignment.Center) {
+                        if (on && blink) PixelIcon(PixelIcons.ArrowRight, RetroTheme.Ink, Modifier.size(width = 8.dp, height = 14.dp))
+                    }
+                    Text(
+                        entry.label,
+                        style = MaterialTheme.typography.bodyLarge.copy(fontSize = 19.sp),
+                        color = if (on) RetroTheme.Ink else RetroTheme.Deep,
+                        maxLines = 1,
+                        modifier = Modifier.padding(start = 8.dp).weight(1f),
+                    )
+                    Box(Modifier.padding(start = 16.dp).size(width = 21.dp, height = 18.dp), contentAlignment = Alignment.Center) {
+                        if (entry.checked) {
+                            PixelIcon(PixelIcons.Check, if (on) RetroTheme.Ink else RetroTheme.Teal, Modifier.size(width = 21.dp, height = 18.dp))
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** Console names: Press Start 2P in capitals in the Retro theme, the usual title style otherwise. */
+@Composable
+private fun groupTitleStyle(): TextStyle =
+    if (LocalRetro.current) RetroTheme.label(16) else MaterialTheme.typography.titleMedium
 
 /** Placeholder for the views that aren't built yet. */
 @Composable
@@ -1026,6 +1204,62 @@ private fun GroupHeader(
     // A collapsed console has no carousel to show the focus, so its header shows it instead.
     val highlighted = focused && collapsed
     val textColor = if (focused) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant
+    if (LocalRetro.current) {
+        Row(
+            modifier.clickable(interactionSource = null, indication = null, onClick = onToggle),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            // The name in arcade capitals; a collapsed console in focus gets a marigold tag and the
+            // moving brackets instead, since it has no cover to show the focus.
+            val nameColor = when {
+                highlighted -> RetroTheme.Ink
+                focused -> RetroTheme.Deep
+                else -> RetroTheme.DeepSoft
+            }
+            Row(
+                Modifier
+                    .onGloballyPositioned { onPlaced(it.toAnchor()) }
+                    .focusBrackets({ highlighted })
+                    .then(
+                        if (highlighted) Modifier.pixelPanel(fill = RetroTheme.Marigold, outline = Color(0xFFD98B14), unit = 2.dp)
+                        else Modifier.padding(2.dp),
+                    )
+                    .padding(horizontal = 8.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                PixelIcon(
+                    if (collapsed) PixelIcons.ArrowRight else PixelIcons.ArrowDown,
+                    if (highlighted) RetroTheme.Ink else RetroTheme.Tomato,
+                    Modifier.size(width = 14.dp, height = 14.dp),
+                )
+                Text(
+                    group.title.uppercase(),
+                    style = groupTitleStyle(),
+                    color = nameColor,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(start = 12.dp),
+                )
+                if (collapsed) {
+                    Text(
+                        "x${group.games.size}",
+                        style = RetroTheme.label(12),
+                        color = if (highlighted) RetroTheme.Ink else RetroTheme.DeepSoft,
+                        modifier = Modifier.padding(start = 12.dp),
+                    )
+                }
+            }
+            if (!collapsed) {
+                var anchor by remember { mutableStateOf(MenuAnchor(0, 0, 0)) }
+                SortChip(
+                    order = group.sort,
+                    onClick = { onSortClick(anchor) },
+                    modifier = Modifier.padding(start = 12.dp).onGloballyPositioned { anchor = it.toAnchor() },
+                )
+            }
+        }
+        return
+    }
     // The whole line collapses or expands, not only the name, so it is easy to hit. The sort chip
     // takes its own taps.
     Row(
@@ -1077,6 +1311,13 @@ private fun GroupHeader(
 /** The console's sort order next to its name. Tapping it opens the list of orders. */
 @Composable
 private fun SortChip(order: SortOrder, onClick: () -> Unit, modifier: Modifier = Modifier) {
+    if (LocalRetro.current) {
+        RetroButton(onClick = onClick, modifier = modifier, height = 34.dp) { color ->
+            Text(order.label, style = MaterialTheme.typography.labelLarge, color = color, maxLines = 1)
+            PixelIcon(PixelIcons.ArrowDown, color, Modifier.padding(start = 8.dp).size(width = 14.dp, height = 8.dp))
+        }
+        return
+    }
     Surface(
         onClick = onClick,
         modifier = modifier,
@@ -1137,6 +1378,7 @@ private fun GroupRow(
             GameCard(
                 game = game,
                 dim = { maxOf(lerp(0f, 0.45f, distance()), rowDim) },
+                highlight = { focused && distance() < 0.5f },
                 onClick = {
                     // The selected cover of the console in focus launches. Anything else is selected first.
                     if (focused && page == pager.currentPage) {

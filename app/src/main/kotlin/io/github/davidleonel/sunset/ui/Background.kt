@@ -6,7 +6,6 @@ import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.MaterialTheme
@@ -68,8 +67,23 @@ private val lightPresets = mapOf(
     BackgroundPalette.GRAPHITE to preset(0xFFF5F5F5, 0xFFE6E6E6, 0xFFBDBDBD, 0xFFE0E0E0, 0xFF9E9E9E),
 )
 
-/** Presets have a dark and a light version; DEVICE is built from the current Material You colours. */
-fun backgroundColors(palette: BackgroundPalette, scheme: ColorScheme, dark: Boolean): BackgroundColors {
+/**
+ * DEVICE in the Retro theme, from a 70s print: butter yellow paper, mint, teal and deep teal waves,
+ * marigold and tomato for the warm touches (windows, hearts).
+ */
+private val retroColors = BackgroundColors(
+    base1 = Color(0xFFF9EEB6),
+    base2 = Color(0xFFF3DF98),
+    accents = listOf(RetroTheme.Teal, RetroTheme.Mint, RetroTheme.Deep, RetroTheme.Marigold, RetroTheme.Tomato),
+    accentAlpha = 0.34f,
+)
+
+/**
+ * Presets have a dark and a light version; DEVICE is built from the current Material You colours,
+ * or is the Retro theme's own palette when [retro] is on.
+ */
+fun backgroundColors(palette: BackgroundPalette, scheme: ColorScheme, dark: Boolean, retro: Boolean = false): BackgroundColors {
+    if (retro && palette == BackgroundPalette.DEVICE) return retroColors
     val preset = (if (dark) darkPresets else lightPresets)[palette]
         ?: return BackgroundColors(
             base1 = scheme.surface,
@@ -90,10 +104,32 @@ fun backgroundColors(palette: BackgroundPalette, scheme: ColorScheme, dark: Bool
  * Material You primary colour. The presets are pastel in light mode, so they are darkened a little
  * to stay visible against light surfaces.
  */
-fun paletteAccent(palette: BackgroundPalette, scheme: ColorScheme, dark: Boolean): Color {
+fun paletteAccent(palette: BackgroundPalette, scheme: ColorScheme, dark: Boolean, retro: Boolean = false): Color {
+    if (retro && palette == BackgroundPalette.DEVICE) return RetroTheme.Tomato
     val first = backgroundColors(palette, scheme, dark).accents.first()
     return if (palette == BackgroundPalette.DEVICE || dark) first else lerp(first, Color.Black, 0.3f)
 }
+
+/** A background style's name as the current theme draws it. */
+fun BackgroundStyle.title(retro: Boolean): String = if (!retro) label else when (this) {
+    BackgroundStyle.NONE -> "None"
+    BackgroundStyle.GRADIENT -> "Dithered sky"
+    BackgroundStyle.SHAPES -> "Pixel desktop"
+    BackgroundStyle.WAVES -> "Pixel sunset"
+    BackgroundStyle.ARTWORK -> "Game artwork"
+}
+
+fun BackgroundStyle.description(retro: Boolean): String = when (this) {
+    BackgroundStyle.NONE -> if (retro) "Plain butter yellow" else "Plain Material You surface"
+    BackgroundStyle.GRADIENT -> if (retro) "A dusk sky in dithered color bands, static" else "Soft colour glow, static"
+    BackgroundStyle.SHAPES -> if (retro) "Old-school windows drifting past twinkling sparkles" else "Slowly drifting Material shapes"
+    BackgroundStyle.WAVES -> if (retro) "The sun setting over the sea: its rays turn and the water shimmers" else "Layered waves, like the PSP menu"
+    BackgroundStyle.ARTWORK -> if (retro) "The selected game's artwork, pixelated and dimmed" else "The selected game's artwork, blurred and dimmed"
+}
+
+/** A palette's name; in the Retro theme DEVICE means the theme's own colours, not the wallpaper's. */
+fun BackgroundPalette.title(retro: Boolean): String =
+    if (retro && this == BackgroundPalette.DEVICE) "Theme colors" else label
 
 // ------------------------------------------------------------------ composable
 
@@ -117,7 +153,15 @@ fun AppBackground(
         ArtworkBackdrop(artworkUri, artBlur, artDim, modifier)
         return
     }
-    val colors = backgroundColors(palette, MaterialTheme.colorScheme, isSystemInDarkTheme())
+    val retro = LocalRetro.current
+    val dark = darkLook()
+    val scheme = MaterialTheme.colorScheme
+    // Remembered, so the drawing's cache (the retro sky is computed once per size) survives recompositions.
+    val colors = remember(palette, scheme, dark, retro) { backgroundColors(palette, scheme, dark, retro) }
+    if (retro) {
+        RetroBackdrop(style, colors, animated, modifier)
+        return
+    }
     val phase = rememberBackgroundPhase(animated && style != BackgroundStyle.GRADIENT)
 
     Canvas(modifier.fillMaxSize()) {

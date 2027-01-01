@@ -147,7 +147,18 @@ fun ArtworkPickerDialog(
 
                 Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
                     when {
-                        loading -> CircularProgressIndicator()
+                        // Retro: an hourglass and a typed-out "Searching" instead of the spinner.
+                        loading -> if (LocalRetro.current) {
+                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                RetroHourglass()
+                                RetroTypewriter(
+                                    "Searching SteamGridDB",
+                                    style = MaterialTheme.typography.bodyLarge,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.padding(top = 12.dp),
+                                )
+                            }
+                        } else CircularProgressIndicator()
                         message != null -> Text(
                             message.orEmpty(),
                             style = MaterialTheme.typography.bodyLarge,

@@ -112,10 +112,12 @@ fun TileRow(
                         },
                         label = "tileRing",
                     )
+                    // Retro: the cover's own frame and brackets show the selection instead of a rounded ring.
+                    val retro = LocalRetro.current
                     Box(
                         Modifier
                             .size(slotWidth, tileSlotHeight)
-                            .border(3.dp, ring, RoundedCornerShape(inset + 20.dp))
+                            .then(if (retro) Modifier else Modifier.border(3.dp, ring, RoundedCornerShape(inset + 20.dp)))
                             .padding(inset),
                     ) {
                         GameCard(
@@ -123,6 +125,7 @@ fun TileRow(
                             onClick = { if (selected) onLaunch(game) else onSelect(index) },
                             onLongClick = { onEdit(game) },
                             dim = { 0f },
+                            highlight = { selected && active },
                             shape = RoundedCornerShape(20.dp),
                             modifier = Modifier.fillMaxSize(),
                         )

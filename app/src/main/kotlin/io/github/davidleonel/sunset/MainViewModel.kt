@@ -19,6 +19,7 @@ import io.github.davidleonel.sunset.data.DebugLog
 import io.github.davidleonel.sunset.data.SortOrder
 import io.github.davidleonel.sunset.data.ArtworkRepository
 import io.github.davidleonel.sunset.data.BackgroundPalette
+import io.github.davidleonel.sunset.data.AppTheme
 import io.github.davidleonel.sunset.data.BackgroundStyle
 import io.github.davidleonel.sunset.data.CollectionEntry
 import io.github.davidleonel.sunset.data.CollectionInfo
@@ -108,6 +109,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private val _menuStyle = MutableStateFlow(prefs.menuStyle)
     val menuStyle: StateFlow<MenuStyle> = _menuStyle.asStateFlow()
+
+    private val _appTheme = MutableStateFlow(prefs.appTheme)
+    val appTheme: StateFlow<AppTheme> = _appTheme.asStateFlow()
 
     private val _autoHidePlatforms = MutableStateFlow(prefs.autoHidePlatforms)
     val autoHidePlatforms: StateFlow<Boolean> = _autoHidePlatforms.asStateFlow()
@@ -592,6 +596,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _menuStyle.value = value
     }
 
+    fun setAppTheme(value: AppTheme) {
+        prefs.appTheme = value
+        _appTheme.value = value
+    }
+
     fun setAutoHidePlatforms(value: Boolean) {
         prefs.autoHidePlatforms = value
         _autoHidePlatforms.value = value
@@ -760,6 +769,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _swapAB.value = prefs.swapAB
         _showTitles.value = prefs.showTitles
         _menuStyle.value = prefs.menuStyle
+        _appTheme.value = prefs.appTheme
         _autoHidePlatforms.value = prefs.autoHidePlatforms
         _setupDone.value = prefs.setupDone
         _squareArt.value = prefs.squareArt
@@ -790,7 +800,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 "${library.count { it.artworkUri != null }} with covers, ${library.count { it.heroUri != null }} with background images")
             appendLine("Collections: ${collections.value.size} (" +
                 "${collections.value.sumOf { it.gameIds.size }} entries)")
-            appendLine("Settings: menu=${_menuStyle.value}, sort=${_sortOrder.value}, background=${_backgroundStyle.value}/${_backgroundPalette.value}, " +
+            appendLine("Settings: theme=${_appTheme.value}, menu=${_menuStyle.value}, sort=${_sortOrder.value}, background=${_backgroundStyle.value}/${_backgroundPalette.value}, " +
                 "square=${_squareArt.value}, titles=${_showTitles.value}, dock=${_showDock.value}, hints=${_showHints.value}, swapAB=${_swapAB.value}")
             appendLine()
             appendLine("Emulators:")

@@ -42,9 +42,28 @@ Versions live in `gradle/libs.versions.toml`.
 
 ## First run
 
-A short setup asks for the menu style, titles, cover shape, sort order, background and colors (each with a live
-preview), then for "All files access", your ROM folders and an optional SteamGridDB key. Choices are saved as you
-go, and `Settings > Run setup again` brings it back.
+A short setup asks for the theme, menu style, titles, cover shape, sort order, background and colors (each with a
+live preview), then for "All files access", your ROM folders and an optional SteamGridDB key. Choices are saved as
+you go, and `Settings > Run setup again` brings it back.
+
+## Themes
+
+`Settings > Theme` switches the whole app between two looks:
+
+- **Modern**: Material You. Colors from your wallpaper, rounded shapes, the system font.
+- **Retro**: pixel art in a warm 70s palette: butter yellow paper, tomato, marigold, mint, teal and deep teal,
+  with soft edges and translucent shadows instead of black outlines. Pixel fonts, corners cut in pixel steps,
+  window-style menus with "- + x" title bars and pixel hearts for favorites. The item in focus is marked by
+  pixel corner brackets that move in and out. Waits get retro loaders: marching blocks while scanning, an
+  hourglass with typed-out text at start-up, and a segment bar while a game launches. The backgrounds become pixel
+  art with a faint linen texture: "Dithered sky", "Pixel desktop" (old OS windows drifting past sparkles),
+  "Pixel sunset" (the Waves style: a striped sun setting over the sea, its rays turning slowly while its
+  reflection sways and glints come and go on the water) and a pixelated "Game artwork". They redraw 15 times a
+  second.
+
+The Retro fonts are [Pixelify Sans](https://github.com/eifetx/Pixelify-Sans) and
+[Press Start 2P](https://fonts.google.com/specimen/Press+Start+2P), both under the SIL Open Font License 1.1. They are
+bundled in `app/src/main/res/font`, with their licenses in `app/src/main/assets/licenses`.
 
 To use Sunset as your home screen: Android `Settings > Apps > Default apps > Home app`, then choose Sunset.
 

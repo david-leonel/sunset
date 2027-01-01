@@ -1,10 +1,17 @@
 package io.github.davidleonel.sunset
 
+import android.graphics.Color
 import android.os.Bundle
 import android.view.KeyEvent
 import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
+import io.github.davidleonel.sunset.data.AppTheme
 import io.github.davidleonel.sunset.ui.SunsetRoot
 import io.github.davidleonel.sunset.ui.SunsetTheme
 
@@ -13,8 +20,19 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
         setContent {
-            SunsetTheme {
-                SunsetRoot()
+            val vm: MainViewModel = viewModel()
+            val theme by vm.appTheme.collectAsStateWithLifecycle()
+            // The Retro theme is always light (butter yellow), so the status bar needs dark icons even in dark mode.
+            LaunchedEffect(theme) {
+                if (theme == AppTheme.RETRO) {
+                    val light = SystemBarStyle.light(Color.TRANSPARENT, Color.TRANSPARENT)
+                    enableEdgeToEdge(light, light)
+                } else {
+                    enableEdgeToEdge()
+                }
+            }
+            SunsetTheme(theme) {
+                SunsetRoot(vm)
             }
         }
     }

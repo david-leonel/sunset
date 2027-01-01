@@ -469,7 +469,7 @@ fun GamesScreen(
                     }
                 }
                 if (scanning) {
-                    CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
+                    if (LocalRetro.current) RetroLoader() else CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
                     Spacer(Modifier.width(8.dp))
                 }
                 // With the tiles view and its dock, these two live in the dock instead.
@@ -537,6 +537,7 @@ fun GamesScreen(
                                 GameCard(
                                     game = game,
                                     dim = { lerp(0f, 0.45f, distance()) },
+                                    highlight = { distance() < 0.5f },
                                     onClick = {
                                         if (page == pagerState.currentPage) {
                                             onLaunch(game)
@@ -669,18 +670,33 @@ internal fun GameCard(
     dim: () -> Float,
     modifier: Modifier = Modifier,
     shape: Shape = MaterialTheme.shapes.extraLarge,
+    /**
+     * Retro theme: the selected cover, framed in tomato with moving corner brackets. Read while
+     * drawing, so it may change every frame.
+     */
+    highlight: () -> Boolean = { false },
 ) {
     val scrim = MaterialTheme.colorScheme.surface
+    val retro = LocalRetro.current
+    // Retro: pixel corners, a solid frame and a hard shadow instead of rounded corners and a soft one.
+    val cardShape = if (retro) RetroCardShape else shape
     Surface(
-        modifier = modifier.fillMaxWidth(),
-        shape = shape,
+        // Retro: the moving corner brackets around the selected cover are the focus animation.
+        modifier = modifier
+            .fillMaxWidth()
+            .then(if (retro) Modifier.focusBrackets(highlight).hardShadow(cardShape, 6.dp) else Modifier),
+        shape = cardShape,
         color = MaterialTheme.colorScheme.surfaceContainerHigh,
-        shadowElevation = 4.dp,
+        shadowElevation = if (retro) 0.dp else 4.dp,
     ) {
         Box(
             Modifier
                 .fillMaxSize()
                 .combinedClickable(onClick = onClick, onLongClick = onLongClick)
+                .then(
+                    if (retro) Modifier.pixelFrame(cardShape, 4.dp) { if (highlight()) RetroTheme.Tomato else RetroTheme.Khaki }
+                    else Modifier,
+                )
                 // Fades cards that aren't in focus by painting the background colour over them.
                 .drawWithContent {
                     drawContent()
@@ -723,7 +739,19 @@ internal fun GameCard(
                     onFailed = { artworkFailed = true },
                 )
             }
-            if (game.favorite) {
+            if (game.favorite && retro) {
+                // A pixel heart, like a life in an old game.
+                Box(
+                    Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(10.dp)
+                        .size(30.dp)
+                        .pixelPanel(fill = RetroTheme.Paper, outline = RetroTheme.Khaki, unit = 2.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    PixelIcon(PixelIcons.Heart, RetroTheme.Tomato, Modifier.size(width = 21.dp, height = 18.dp))
+                }
+            } else if (game.favorite) {
                 Box(
                     Modifier
                         .align(Alignment.TopEnd)
@@ -823,9 +851,18 @@ internal fun HintBar(
 
 @Composable
 internal fun Hint(keys: List<String>, label: String?) {
+    val retro = LocalRetro.current
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
         keys.forEach { key ->
-            Box(
+            // Retro: a paper key cap with its name in the arcade font, like START and SELECT on a pixel UI kit.
+            if (retro) Box(
+                Modifier
+                    .pixelPanel(fill = RetroTheme.Paper, outline = RetroTheme.Khaki, unit = 2.dp, light = Color.White, dark = Color(0xFFEFE2AE))
+                    .padding(horizontal = 4.dp, vertical = 1.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(key.uppercase(), style = RetroTheme.label(8), color = RetroTheme.Deep, maxLines = 1)
+            } else Box(
                 Modifier
                     .clip(CircleShape)
                     .background(MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.9f))

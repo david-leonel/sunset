@@ -63,13 +63,14 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.style.LineHeightStyle
 import androidx.compose.ui.unit.sp
+import io.github.davidleonel.sunset.data.AppTheme
 import io.github.davidleonel.sunset.data.BackgroundPalette
 import io.github.davidleonel.sunset.data.BackgroundStyle
 import io.github.davidleonel.sunset.data.MenuStyle
 import io.github.davidleonel.sunset.data.RomRoot
 import io.github.davidleonel.sunset.data.SortOrder
 
-private enum class Step { Welcome, Menu, Titles, Shape, Sort, Platforms, Hints, Background, ArtBackdrop, Colors, Access, Folders, Artwork, Done }
+private enum class Step { Welcome, Theme, Menu, Titles, Shape, Sort, Platforms, Hints, Background, ArtBackdrop, Colors, Access, Folders, Artwork, Done }
 
 /**
  * First-run setup: one question per page, each with small live previews. Choices are saved
@@ -78,6 +79,9 @@ private enum class Step { Welcome, Menu, Titles, Shape, Sort, Platforms, Hints, 
  */
 @Composable
 fun SetupScreen(
+    appTheme: AppTheme,
+    onAppTheme: (AppTheme) -> Unit,
+    animateBackground: Boolean,
     menuStyle: MenuStyle,
     showTitles: Boolean,
     autoHidePlatforms: Boolean,
@@ -121,6 +125,7 @@ fun SetupScreen(
             }
         }
     }
+    val retro = LocalRetro.current
     var stepIndex by rememberSaveable { mutableIntStateOf(0) }
     val index = stepIndex.coerceIn(0, steps.lastIndex)
     val step = steps[index]
@@ -178,6 +183,22 @@ fun SetupScreen(
                 }
                 when (step) {
                     Step.Welcome, Step.Done -> Unit
+
+                    // Each card is drawn in its own theme, so both can be compared side by side.
+                    Step.Theme -> OptionCards(
+                        availableHeight = cardsHeight,
+                        options = AppTheme.entries,
+                        selected = appTheme,
+                        onSelect = onAppTheme,
+                        label = { it.label },
+                    ) { option, isSelected ->
+                        SunsetTheme(option) {
+                            ThemePreview(
+                                backgroundStyle, backgroundPalette, animated = isSelected && animateBackground,
+                                artworkUri = previewArtwork, artBlur = artBlur, artDim = artDim,
+                            )
+                        }
+                    }
 
                     Step.Menu -> OptionCards(
                         availableHeight = cardsHeight,
@@ -238,7 +259,7 @@ fun SetupScreen(
                         options = BackgroundStyle.values().toList(),
                         selected = backgroundStyle,
                         onSelect = onBackgroundStyle,
-                        label = { it.label },
+                        label = { it.title(retro) },
                     ) { option, isSelected ->
                         if (option == BackgroundStyle.NONE) {
                             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -292,7 +313,7 @@ fun SetupScreen(
                         options = BackgroundPalette.values().toList(),
                         selected = backgroundPalette,
                         onSelect = onBackgroundPalette,
-                        label = { if (it == BackgroundPalette.DEVICE) "Device colors" else it.label },
+                        label = { if (it == BackgroundPalette.DEVICE) (if (retro) "Theme colors" else "Device colors") else it.label },
                     ) { option, isSelected ->
                         AppBackground(backgroundStyle, option, animated = isSelected)
                     }
@@ -355,6 +376,9 @@ private fun pageText(step: Step): Pair<String, String> = when (step) {
     Step.Welcome -> "Welcome to Sunset" to
         "A games launcher for your handheld that follows Material You. A few quick choices to make it yours. " +
         "You can change all of them later in Settings."
+    Step.Theme -> "Pick a theme" to
+        "Modern follows Material You: your wallpaper's colors, rounded shapes and the system font. " +
+        "Retro brings pixel fonts, warm 70s colors, pixel corners and pixel-art backgrounds."
     Step.Menu -> "How should your games look?" to
         "Carousel keeps one game in the centre. Tiles shows a row you scroll through, with an app dock along the bottom. " +
         "Groups shows one console at a time, and up and down move to the next one."
@@ -511,13 +535,53 @@ private fun MiniCover(
     outlined: Boolean = false,
     content: @Composable BoxScope.() -> Unit = {},
 ) {
+    val shape = if (LocalRetro.current) PixelShape(2.dp, 1) else RoundedCornerShape(5.dp)
     Box(
         modifier
-            .clip(RoundedCornerShape(5.dp))
+            .clip(shape)
             .background(color)
-            .then(if (outlined) Modifier.border(2.dp, MaterialTheme.colorScheme.primary, RoundedCornerShape(5.dp)) else Modifier),
+            .then(if (outlined) Modifier.border(2.dp, MaterialTheme.colorScheme.primary, shape) else Modifier),
         contentAlignment = Alignment.Center,
     ) { content() }
+}
+
+/** A small games view in the current theme: its background, fonts and covers. */
+@Composable
+private fun ThemePreview(
+    backgroundStyle: BackgroundStyle,
+    backgroundPalette: BackgroundPalette,
+    animated: Boolean,
+    artworkUri: String?,
+    artBlur: Float,
+    artDim: Float,
+) {
+    Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface)) {
+        AppBackground(backgroundStyle, backgroundPalette, animated, artworkUri = artworkUri, artBlur = artBlur, artDim = artDim)
+        Column(Modifier.fillMaxSize().padding(10.dp)) {
+            Text("Sunset", style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.onSurface, maxLines = 1)
+            Row(
+                Modifier.weight(1f).fillMaxWidth().padding(vertical = 6.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                val side = MaterialTheme.colorScheme.surfaceContainerHighest
+                MiniCover(Modifier.fillMaxHeight(0.75f).aspectRatio(2f / 3f, matchHeightConstraintsFirst = true), side)
+                MiniCover(
+                    Modifier.fillMaxHeight().aspectRatio(2f / 3f, matchHeightConstraintsFirst = true),
+                    MaterialTheme.colorScheme.primaryContainer,
+                    outlined = true,
+                )
+                MiniCover(Modifier.fillMaxHeight(0.75f).aspectRatio(2f / 3f, matchHeightConstraintsFirst = true), side)
+            }
+            Text(
+                "Super Mario 64",
+                style = MaterialTheme.typography.titleSmall,
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+                modifier = Modifier.align(Alignment.CenterHorizontally),
+            )
+        }
+    }
 }
 
 @Composable

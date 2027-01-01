@@ -210,8 +210,13 @@ private fun AppTile(
     modifier: Modifier = Modifier,
 ) {
     val confirm = if (swapAB) Key.ButtonB else Key.ButtonA
+    // Retro: the moving corner brackets show which app the D-pad is on.
+    val retro = LocalRetro.current
+    var focused by remember { mutableStateOf(false) }
     Column(
         modifier
+            .onFocusChanged { focused = it.isFocused }
+            .then(if (retro) Modifier.focusBrackets({ focused }) else Modifier)
             .clip(MaterialTheme.shapes.large)
             .onPreviewKeyEvent { event ->
                 if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false

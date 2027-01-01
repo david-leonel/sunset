@@ -4,7 +4,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.rememberScrollState
@@ -54,6 +53,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import io.github.davidleonel.sunset.data.BackgroundPalette
+import io.github.davidleonel.sunset.data.AppTheme
 import io.github.davidleonel.sunset.data.BackgroundStyle
 import io.github.davidleonel.sunset.data.CollectionInfo
 import io.github.davidleonel.sunset.data.Emulators
@@ -79,6 +79,8 @@ fun SettingsScreen(
     hiddenApps: List<Game>,
     hasApiKey: Boolean,
     artworkStatus: String?,
+    appTheme: AppTheme,
+    onAppTheme: (AppTheme) -> Unit,
     menuStyle: MenuStyle,
     showDock: Boolean,
     autoHidePlatforms: Boolean,
@@ -134,6 +136,8 @@ fun SettingsScreen(
     var showKeyDialog by remember { mutableStateOf(false) }
     var showStyleDialog by remember { mutableStateOf(false) }
     var showMenuStyleDialog by remember { mutableStateOf(false) }
+    var showThemeDialog by remember { mutableStateOf(false) }
+    val retro = LocalRetro.current
     var showShapeDialog by remember { mutableStateOf(false) }
     var showPaletteDialog by remember { mutableStateOf(false) }
 
@@ -189,7 +193,9 @@ fun SettingsScreen(
                     headlineContent = { Text("Rescan library") },
                     supportingContent = { Text("Look for new and removed games") },
                     trailingContent = {
-                        if (scanning) CircularProgressIndicator(Modifier.size(24.dp), strokeWidth = 2.dp)
+                        if (scanning) {
+                            if (retro) RetroLoader() else CircularProgressIndicator(Modifier.size(24.dp), strokeWidth = 2.dp)
+                        }
                     },
                     modifier = Modifier.clickable(enabled = !scanning, onClick = onRescan),
                 )
@@ -227,7 +233,9 @@ fun SettingsScreen(
                     headlineContent = { Text("Fetch artwork now") },
                     supportingContent = { Text(artworkStatus ?: "Look up covers for games that have none, including earlier misses") },
                     trailingContent = {
-                        if (artworkStatus != null) CircularProgressIndicator(Modifier.size(24.dp), strokeWidth = 2.dp)
+                        if (artworkStatus != null) {
+                            if (retro) RetroLoader() else CircularProgressIndicator(Modifier.size(24.dp), strokeWidth = 2.dp)
+                        }
                     },
                     modifier = Modifier.clickable(enabled = hasApiKey && artworkStatus == null, onClick = onFetchArtwork),
                 )
@@ -254,6 +262,15 @@ fun SettingsScreen(
                     headlineContent = { Text("Hidden apps") },
                     supportingContent = { Text(if (hiddenApps.isEmpty()) "None" else "${hiddenApps.size} hidden. Tap to show again") },
                     modifier = Modifier.clickable(enabled = hiddenApps.isNotEmpty()) { showHidden = true },
+                )
+            }
+
+            item { SectionHeader("Theme") }
+            item {
+                ListItem(
+                    headlineContent = { Text("Theme") },
+                    supportingContent = { Text(appTheme.label) },
+                    modifier = Modifier.clickable { showThemeDialog = true },
                 )
             }
 
@@ -284,7 +301,7 @@ fun SettingsScreen(
             item {
                 ListItem(
                     headlineContent = { Text("Style") },
-                    supportingContent = { Text(backgroundStyle.label) },
+                    supportingContent = { Text(backgroundStyle.title(retro)) },
                     modifier = Modifier.clickable { showStyleDialog = true },
                 )
             }
@@ -321,7 +338,7 @@ fun SettingsScreen(
                 val enabled = backgroundStyle != BackgroundStyle.NONE && backgroundStyle != BackgroundStyle.ARTWORK
                 ListItem(
                     headlineContent = { Text("Colors") },
-                    supportingContent = { Text(backgroundPalette.label) },
+                    supportingContent = { Text(backgroundPalette.title(retro)) },
                     trailingContent = { PaletteSwatches(backgroundPalette) },
                     modifier = Modifier
                         .alpha(if (enabled) 1f else 0.5f)
@@ -669,6 +686,30 @@ fun SettingsScreen(
         )
     }
 
+    if (showThemeDialog) {
+        AlertDialog(
+            onDismissRequest = { showThemeDialog = false },
+            title = { Text("Theme") },
+            text = {
+                Column {
+                    AppTheme.entries.forEach { theme ->
+                        ChoiceRow(
+                            title = theme.label,
+                            subtitle = when (theme) {
+                                AppTheme.MODERN -> "Material You: your wallpaper's colors, rounded shapes, the system font"
+                                AppTheme.RETRO -> "Pixel fonts, warm 70s colors, pixel corners and pixel-art backgrounds"
+                            },
+                            selected = appTheme == theme,
+                            enabled = true,
+                            onClick = { onAppTheme(theme); showThemeDialog = false },
+                        )
+                    }
+                }
+            },
+            confirmButton = { TextButton(onClick = { showThemeDialog = false }) { Text("Close") } },
+        )
+    }
+
     if (showStyleDialog) {
         AlertDialog(
             onDismissRequest = { showStyleDialog = false },
@@ -677,14 +718,8 @@ fun SettingsScreen(
                 Column(Modifier.verticalScroll(rememberScrollState())) {
                     BackgroundStyle.values().forEach { style ->
                         ChoiceRow(
-                            title = style.label,
-                            subtitle = when (style) {
-                                BackgroundStyle.NONE -> "Plain Material You surface"
-                                BackgroundStyle.GRADIENT -> "Soft colour glow, static"
-                                BackgroundStyle.SHAPES -> "Slowly drifting Material shapes"
-                                BackgroundStyle.WAVES -> "Layered waves, like the PSP menu"
-                                BackgroundStyle.ARTWORK -> "The selected game's artwork, blurred and dimmed"
-                            },
+                            title = style.title(retro),
+                            subtitle = style.description(retro),
                             selected = backgroundStyle == style,
                             enabled = true,
                             onClick = { onBackgroundStyle(style); showStyleDialog = false },
@@ -704,8 +739,12 @@ fun SettingsScreen(
                 Column(Modifier.verticalScroll(rememberScrollState())) {
                     BackgroundPalette.values().forEach { palette ->
                         ChoiceRow(
-                            title = palette.label,
-                            subtitle = if (palette == BackgroundPalette.DEVICE) "Follows your wallpaper colors" else null,
+                            title = palette.title(retro),
+                            subtitle = when {
+                                palette != BackgroundPalette.DEVICE -> null
+                                retro -> "Butter yellow, teal and marigold, like the rest of the Retro theme"
+                                else -> "Follows your wallpaper colors"
+                            },
                             selected = backgroundPalette == palette,
                             enabled = true,
                             trailing = { PaletteSwatches(palette) },
@@ -814,15 +853,18 @@ internal fun ChoiceRow(
 /** Three small dots showing the accent colours of a palette. */
 @Composable
 private fun PaletteSwatches(palette: BackgroundPalette) {
-    val colors = backgroundColors(palette, MaterialTheme.colorScheme, isSystemInDarkTheme())
+    val retro = LocalRetro.current
+    val colors = backgroundColors(palette, MaterialTheme.colorScheme, darkLook(), retro)
+    // Square pixel swatches in the Retro theme, round dots otherwise.
+    val shape = if (retro) PixelShape(2.dp, 1) else CircleShape
     Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
         colors.accents.take(3).forEach { color ->
             Box(
                 Modifier
                     .size(20.dp)
-                    .clip(CircleShape)
+                    .clip(shape)
                     .background(color)
-                    .border(1.5.dp, MaterialTheme.colorScheme.surface, CircleShape),
+                    .border(1.5.dp, MaterialTheme.colorScheme.surface, shape),
             )
         }
     }

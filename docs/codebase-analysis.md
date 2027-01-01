@@ -64,7 +64,7 @@ app/src/main/kotlin/io/github/davidleonel/sunset/
     StorageAccess.kt       "All files access" check, folder-picker URI to real path
     HomeApp.kt             "Is Sunset the default home app?"
     DebugLog.kt            In-memory log (120 lines) for "Copy debug info"
-    MenuStyle.kt, SortOrder.kt, BackgroundOptions.kt, ShortcutIcons.kt, AppInfo.kt   Small enums / helpers
+    MenuStyle.kt, AppTheme.kt, SortOrder.kt, BackgroundOptions.kt, ShortcutIcons.kt, AppInfo.kt   Small enums / helpers
 
   ui/
     SunsetRoot.kt          Screen switcher, collects all state, launch animation, cold-start curtain
@@ -83,7 +83,9 @@ app/src/main/kotlin/io/github/davidleonel/sunset/
     CoverImage.kt          Cover cache (48 MB) and cover composable
     EntryIcon.kt           App / shortcut icon cache
     LaunchOverlay.kt       "Launching Game..." animation and the cold-start black curtain
-    Theme.kt               SunsetTheme: Material You dynamic colors (Android 12+)
+    Theme.kt               SunsetTheme: Modern (Material You dynamic colors) or Retro (fixed palette, pixel fonts)
+Retro.kt               Pixel-art building blocks: stepped corners, framed panels, pixel icons, buttons
+RetroBackground.kt     Retro versions of the drawn backgrounds (dithered sky, pixel waves, pixel desktop)
     AppsIcon.kt, ArtworkActions.kt   Icon vector, action bundle for dialogs
 ```
 
@@ -230,6 +232,34 @@ frontends also rely on.
 - Palettes: device colors (Material You) or six presets, each with light and dark versions.
 - "Game artwork" background: the selected game's image is shrunk and box-blurred **once on the CPU**, cached (12 MB),
   then stretched to the screen. No per-frame GPU blur, which keeps it cheap on a handheld.
+- Retro theme (`RetroBackground.kt`): the same styles drawn on a grid of 3 dp pixels. The dithered sky (five colors,
+  4x4 Bayer matrix) is computed once per size into a small bitmap and stretched without smoothing. Waves become a
+  sunset over the sea (`SunsetScene`): drawn one pixel per cell into a small bitmap with `android.graphics.Canvas`
+  and no anti-aliasing, so even the turning rays have hard pixel edges. Sky, sea and the striped sun are drawn once;
+  each step copies them and adds the rays (one turn per 45 s), the swaying reflection and the glints. Two bitmaps
+  are used in turn, so the one on screen is never the one being drawn. The pixel desktop is stars plus drifting
+  windows made of plain rectangles.
+  The animation clock steps 15 times a second and only a new step invalidates the drawing, so it redraws at 15 fps.
+  A linen texture (`PaperTexture`, a 96 px tile generated once) lies over it. "Game artwork" draws its small blurred
+  bitmap without filtering (big pixels).
+
+### 4.9.1 Themes
+
+- `AppTheme` (Modern, Retro) is saved in `Prefs` and applied in `MainActivity` through `SunsetTheme(theme)`.
+- Retro (`RetroTheme` in `Theme.kt`) sets a fixed light color scheme in a 70s palette (butter, paper, tomato,
+  marigold, mint, teal, deep teal; deep teal instead of black for text, translucent brown for shadows), Pixelify
+  Sans and Press Start 2P (bundled in `res/font`, OFL licenses in `assets/licenses`) and `PixelShape` corners.
+  `LocalRetro` tells components that draw their own chrome (Groups top bar, console header, bottom bar, pop-up
+  menus, `GameCard`, app tiles, hints) to use the pixel versions from `Retro.kt` (`pixelPanel`, `pixelFrame`,
+  `hardShadow`, `PixelIcon`, `RetroButton`).
+- Focus animation: `focusBrackets` draws four pixel corner brackets outside the focused item. They move in and out
+  on `LocalFocusBeat`, one 150 ms timer for the whole theme (a coroutine, not a frame animation), read only while
+  drawing, so only the focused item redraws.
+- Loaders, after retro loaders on [Uiverse](https://uiverse.io/loaders): `RetroLoader` (blocks marching through a
+  track, like the Windows XP boot screen; scanning), `RetroHourglass` plus `RetroTypewriter` (start-up curtain,
+  artwork search) and `RetroSegments` (a battery-style bar; the launch overlay).
+- The Modern branch sets its own typography, shapes and `LocalRetro = false`, so a Modern preview inside Retro (the
+  setup's theme page) doesn't inherit the pixel look.
 
 ### 4.10 Image caching and cold start
 

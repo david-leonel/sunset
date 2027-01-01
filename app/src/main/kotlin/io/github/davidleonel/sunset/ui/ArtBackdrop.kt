@@ -135,6 +135,7 @@ object BackdropCache {
 fun ArtworkBackdrop(uri: String?, blur: Float, dim: Float, modifier: Modifier = Modifier) {
     val scheme = MaterialTheme.colorScheme
     val surface = scheme.surface
+    val retro = LocalRetro.current
     var current by remember { mutableStateOf<ImageBitmap?>(null) }
     val level = (blur.coerceIn(0f, 1f) * 20).roundToInt() / 20f
 
@@ -178,12 +179,17 @@ fun ArtworkBackdrop(uri: String?, blur: Float, dim: Float, modifier: Modifier = 
                     bitmap = image,
                     contentDescription = null,
                     contentScale = ContentScale.Crop,
-                    filterQuality = FilterQuality.High,
+                    // Retro: the small picture is stretched without smoothing, so it shows as big pixels.
+                    filterQuality = if (retro) FilterQuality.None else FilterQuality.High,
                     modifier = Modifier.fillMaxSize(),
                 )
             }
         }
         // Dimming (darkens in dark mode, lightens in light mode) keeps text and covers readable.
         Box(Modifier.fillMaxSize().background(surface.copy(alpha = (dim.coerceIn(0f, 1f) * 0.92f))))
+        if (retro) {
+            // The same linen weave as the other retro backgrounds: the artwork looks printed on paper.
+            Canvas(Modifier.fillMaxSize()) { drawRect(PaperTexture.brush) }
+        }
     }
 }

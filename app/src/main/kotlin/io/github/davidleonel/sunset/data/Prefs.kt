@@ -70,6 +70,11 @@ class Prefs(context: Context) {
             .getOrDefault(MenuStyle.CAROUSEL)
         set(value) = sp.edit().putString("menu_style", value.name).apply()
 
+    var appTheme: AppTheme
+        get() = runCatching { AppTheme.valueOf(sp.getString("app_theme", "") ?: "") }
+            .getOrDefault(AppTheme.MODERN)
+        set(value) = sp.edit().putString("app_theme", value.name).apply()
+
     /** Hide the platform chips except for a moment after switching platforms with L1 / R1. */
     var autoHidePlatforms: Boolean
         get() = sp.getBoolean("auto_hide_platforms", false)

@@ -8,7 +8,6 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.Crossfade
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.navigationBarsPadding
@@ -67,6 +66,7 @@ fun SunsetRoot(vm: MainViewModel = viewModel()) {
     val swapAB by vm.swapAB.collectAsStateWithLifecycle()
     val showTitles by vm.showTitles.collectAsStateWithLifecycle()
     val menuStyle by vm.menuStyle.collectAsStateWithLifecycle()
+    val appTheme by vm.appTheme.collectAsStateWithLifecycle()
     val showDock by vm.showDock.collectAsStateWithLifecycle()
     val setupDone by vm.setupDone.collectAsStateWithLifecycle()
     val autoHidePlatforms by vm.autoHidePlatforms.collectAsStateWithLifecycle()
@@ -193,10 +193,10 @@ fun SunsetRoot(vm: MainViewModel = viewModel()) {
 
     // The colour of the selected palette, used for the tile outline and the dock. Without a
     // background the plain device colours apply.
-    val darkTheme = isSystemInDarkTheme()
+    val darkTheme = darkLook()
     val scheme = MaterialTheme.colorScheme
     val accent = if (backgroundStyle == BackgroundStyle.NONE || backgroundStyle == BackgroundStyle.ARTWORK) scheme.primary
-    else paletteAccent(backgroundPalette, scheme, darkTheme)
+    else paletteAccent(backgroundPalette, scheme, darkTheme, LocalRetro.current)
 
     // Surface provides the default text/icon colour (onSurface); without it they are black.
     Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.surface) {
@@ -301,6 +301,9 @@ fun SunsetRoot(vm: MainViewModel = viewModel()) {
                         onOpenSettings = { screen = Screen.Settings },
                     )
                     Screen.Setup -> SetupScreen(
+                        appTheme = appTheme,
+                        onAppTheme = vm::setAppTheme,
+                        animateBackground = animateBackground,
                         menuStyle = menuStyle,
                         showTitles = showTitles,
                         autoHidePlatforms = autoHidePlatforms,
@@ -346,6 +349,8 @@ fun SunsetRoot(vm: MainViewModel = viewModel()) {
                         hasApiKey = hasApiKey,
                         artworkStatus = artworkStatus,
                         hiddenApps = hiddenApps,
+                        appTheme = appTheme,
+                        onAppTheme = vm::setAppTheme,
                         menuStyle = menuStyle,
                         showDock = showDock,
                         autoHidePlatforms = autoHidePlatforms,
