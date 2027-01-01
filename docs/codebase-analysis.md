@@ -27,7 +27,7 @@ GitLab master branch).
 | Build | Gradle, Android Gradle Plugin, KSP | Gradle 9.9.4, AGP 9.5.3, KSP 2.3.16 |
 | UI | Jetpack Compose, Material 3, Material Icons core | Compose BOM 2026.12.00 |
 | State | AndroidViewModel + Kotlin `StateFlow` | lifecycle 2.11.1 |
-| Database | Room (SQLite): games, collections, collection entries; schemas exported to `app/schemas` | 2.8.5, schema version 4 |
+| Database | Room (SQLite): games, collections, collection entries, game details; schemas exported to `app/schemas` | 2.8.5, schema version 5 |
 | Settings | `SharedPreferences` (lists stored as JSON strings) | - |
 | Networking | `HttpURLConnection` + `org.json` (hand-written client) | - |
 | Images | Hand-written `LruCache` caches + `BitmapFactory`; Coil only in the artwork picker | Coil 3.7.0 |
@@ -65,6 +65,9 @@ app/src/main/kotlin/io/github/davidleonel/sunset/
     HomeApp.kt             "Is Sunset the default home app?"
     DebugLog.kt            In-memory log (120 lines) for "Copy debug info"
     MenuStyle.kt, AppTheme.kt, SortOrder.kt, BackgroundOptions.kt, ShortcutIcons.kt, AppInfo.kt   Small enums / helpers
+ScreenScraper.kt       ScreenScraper API v2 client: lookup by checksums or name, parsing, error messages
+GameDetails.kt         game_details table (description, facts, video URL) and its DAO
+GameDetailsRepository.kt  On-demand lookups and video downloads, one request at a time, 1 GB video cache
 
   ui/
     SunsetRoot.kt          Screen switcher, collects all state, launch animation, cold-start curtain
@@ -85,6 +88,10 @@ app/src/main/kotlin/io/github/davidleonel/sunset/
     LaunchOverlay.kt       "Launching Game..." animation and the cold-start black curtain
     Theme.kt               SunsetTheme: Modern (Material You dynamic colors) or Retro (fixed palette, pixel fonts)
 Retro.kt               Pixel-art building blocks: stepped corners, framed panels, pixel icons, buttons
+GameBox.kt             Retro 3D game case (front, spine, edge) for the Carousel and Groups styles
+RetroTv.kt             Pixel-art TV that plays a game's video (MediaPlayer on a TextureView, muted, looping)
+GameInfoOverlay.kt     Groups: everything about one game (case or video, details, library facts), opened by holding it
+DetailsActions.kt      Hands the ScreenScraper lookups to the Groups screen
 RetroBackground.kt     Retro versions of the drawn backgrounds (dithered sky, pixel waves, pixel desktop)
     AppsIcon.kt, ArtworkActions.kt   Icon vector, action bundle for dialogs
 ```
@@ -188,6 +195,34 @@ frontends also rely on.
 - Renaming a game clears its automatic cover and hero image so they are looked up again.
 - **Hero images** (wide banners) are fetched only while the "Game artwork" background is selected.
 
+### 4.6.1 Descriptions and videos (ScreenScraper)
+
+- Shown in the Retro theme's Groups style when the build has Sunset's developer credentials (`BuildConfig.SS_DEV_ID`,
+  from `local.properties`) and the user entered their ScreenScraper account. `SunsetRoot` then hands `DetailsActions`
+  to `GroupsScreen`.
+- **On demand:** 700 ms after a game gets the focus, `GameDetailsRepository.details` returns the saved row from
+  `game_details`, or looks the game up. The description types out in the bottom box; then `video` returns the cached
+  file (`cacheDir/videos/<id>.mp4`) or downloads it, and `RetroTv` plays it in front of the case (the case is hidden
+  meanwhile). Moving on drops both at once; a running lookup finishes in the ViewModel's scope and is saved.
+- **Finding the game:** files up to 256 MB are identified by CRC32, MD5, SHA-1 and size (`jeuInfos.php`, which
+  ScreenScraper requires for file lookups); otherwise, and when that finds nothing, by name (`jeuRecherche.php` with
+  the platform's system id; the best match is then fetched by id). Android apps without a platform are skipped.
+- **Stored:** description, first release year, developer, publisher, main genre (English), players, and the URL of
+  the normalized video with the credentials removed (they are added again when it is downloaded). Misses are kept
+  too and retried after 14 days; a rename deletes the row, so the new name is looked up.
+- **Limits:** one request at a time (a free account has one thread). Problems every request would hit (credentials
+  rejected, daily quota, API closed) stop lookups until the account changes; passing ones (no network, busy) make
+  that game wait a minute. Errors show in the bottom box. Videos are capped at 1 GB, least recently played first out.
+- A game without artwork also gets ScreenScraper's `box-2D` cover (as an automatic `auto_` cover).
+- **Game info** (`GameInfoOverlay`, both themes): opened in Groups by a long press or by holding the confirm button.
+  The confirm button therefore launches on key up: key down starts a 450 ms timer (`HeldButton`), which opens the
+  info if it runs out; key up before that launches. Repeats are ignored, and any other button cancels the hold. The
+  overlay's keys (A play, X edit, Y favorite, up / down scroll, B close) are handled in `GroupsScreen`'s key handler.
+  It asks `DetailsActions` for the details and video itself, so it works in the Modern theme too, where nothing
+  is fetched while browsing.
+- Testing: debug builds can point `screenscraper.apibase` at a stand-in server reached with `adb reverse`; a debug-only
+  network security config allows plain HTTP to localhost.
+
 ### 4.7 Screens and navigation
 
 - One Activity. `SunsetRoot` holds a `Screen` enum (`Games`, `Apps`, `Settings`, `Setup`) and cross-fades between
@@ -252,6 +287,12 @@ frontends also rely on.
   `LocalRetro` tells components that draw their own chrome (Groups top bar, console header, bottom bar, pop-up
   menus, `GameCard`, app tiles, hints) to use the pixel versions from `Retro.kt` (`pixelPanel`, `pixelFrame`,
   `hardShadow`, `PixelIcon`, `RetroButton`).
+- 3D cases (`GameBox3D`): Compose layers are flat and don't share a 3D space, so a case is the front (a
+  `GameCard` with `inCase = true`) plus one side face (the spine on the left, or the case's edge on the right),
+  each a layer with `rotationY`. Both turn around the same edge of the front (`transformOrigin`), so they share one
+  perspective and their edges meet; `translationX` moves the case back so it seems to turn around its centre. The
+  angle comes from the card's signed distance to the middle (`caseAngle`) plus, for the case in focus, a sway
+  (`rememberCaseSway`, 10 to 26 degrees). Everything is read in the layer blocks, so turning never recomposes.
 - Focus animation: `focusBrackets` draws four pixel corner brackets outside the focused item. They move in and out
   on `LocalFocusBeat`, one 150 ms timer for the whole theme (a coroutine, not a frame animation), read only while
   drawing, so only the focused item redraws.

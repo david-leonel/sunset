@@ -23,7 +23,14 @@ import io.github.davidleonel.sunset.data.AppTheme
 import io.github.davidleonel.sunset.data.BackgroundStyle
 import io.github.davidleonel.sunset.data.CollectionEntry
 import io.github.davidleonel.sunset.data.CollectionInfo
+import io.github.davidleonel.sunset.data.DetailsResult
 import io.github.davidleonel.sunset.data.EmulatorLauncher
+import io.github.davidleonel.sunset.data.GameDetails
+import io.github.davidleonel.sunset.data.GameDetailsRepository
+import io.github.davidleonel.sunset.data.ScreenScraperClient
+import io.github.davidleonel.sunset.data.ScreenScraperException
+import io.github.davidleonel.sunset.data.SavedDetails
+import java.io.File
 import io.github.davidleonel.sunset.data.GameCollection
 import io.github.davidleonel.sunset.data.Emulators
 import io.github.davidleonel.sunset.data.Game
@@ -59,6 +66,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val appSync = AppSync(app, dao, recompa)
     private val artwork = ArtworkRepository(app, dao, prefs, recompa)
     private val backup = Backup(app, app.database, prefs)
+    private val detailsDao = app.database.gameDetailsDao()
+    private val details = GameDetailsRepository(app, detailsDao, prefs, viewModelScope) { game, url ->
+        artwork.applyScreenScraperCover(game, url)
+    }
 
     /** null while the database is still loading. */
     val games: StateFlow<List<Game>?> =
@@ -154,6 +165,20 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private val _artDim = MutableStateFlow(prefs.artDim)
     val artDim: StateFlow<Float> = _artDim.asStateFlow()
+
+    /** Whether this build can use ScreenScraper at all (it has Sunset's developer credentials). */
+    val screenScraperAvailable: Boolean = ScreenScraperClient.available
+
+    /** The ScreenScraper account name, or null while none is set. */
+    private val _screenScraperUser = MutableStateFlow(prefs.screenScraperUser)
+    val screenScraperUser: StateFlow<String?> = _screenScraperUser.asStateFlow()
+
+    private val _gameVideos = MutableStateFlow(prefs.gameVideos)
+    val gameVideos: StateFlow<Boolean> = _gameVideos.asStateFlow()
+
+    /** Games with a saved description, and the space their videos take (updated by [refreshSavedDetails]). */
+    private val _savedDetails = MutableStateFlow(SavedDetails(0, 0L))
+    val savedDetails: StateFlow<SavedDetails> = _savedDetails.asStateFlow()
 
     private val _messages = Channel<String>(Channel.BUFFERED)
     val messages = _messages.receiveAsFlow()
@@ -390,6 +415,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         if (trimmed.isEmpty() || trimmed == game.title) return
         viewModelScope.launch {
             dao.setTitle(game.id, trimmed)
+            // Found by name, so a new name is worth another ScreenScraper lookup.
+            detailsDao.delete(game.id)
             // A new title means a new lookup, unless the artwork was picked by the user.
             if (game.inGames && artwork.hasKey) {
                 var lookAgain = false
@@ -534,6 +561,62 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             prefs.steamGridDbKey = trimmed
             _hasApiKey.value = true
             scrapeMissing(retryAll = true)
+        }
+    }
+
+    // ---------------------------------------------------------------- ScreenScraper
+
+    /** The description and facts of [game]: saved ones, or looked up now. */
+    suspend fun gameDetails(game: Game): DetailsResult = details.details(game)
+
+    /** The gameplay video of [game], downloaded now if needed. Null when videos are off or there is none. */
+    suspend fun gameVideo(game: Game, gameDetails: GameDetails): File? =
+        if (_gameVideos.value) details.video(game, gameDetails) else null
+
+    /** Saves the ScreenScraper account after checking it. An empty [user] removes it. */
+    fun setScreenScraperAccount(user: String, password: String) {
+        val name = user.trim()
+        viewModelScope.launch {
+            if (name.isEmpty()) {
+                prefs.screenScraperUser = null
+                prefs.screenScraperPassword = null
+                _screenScraperUser.value = null
+                details.reset()
+                say("ScreenScraper account removed")
+                return@launch
+            }
+            if (screenScraperAvailable) {
+                try {
+                    ScreenScraperClient(name, password).checkAccount()
+                } catch (e: ScreenScraperException) {
+                    say(e.message ?: "ScreenScraper didn't accept the account")
+                    if (e.lasting) return@launch
+                }
+            }
+            prefs.screenScraperUser = name
+            prefs.screenScraperPassword = password
+            _screenScraperUser.value = name
+            details.reset()
+            // Games it didn't find before may be found with the account (or after a typo was fixed).
+            detailsDao.forgetMisses()
+            say(if (screenScraperAvailable) "Signed in to ScreenScraper as $name" else "ScreenScraper account saved")
+        }
+    }
+
+    fun setGameVideos(value: Boolean) {
+        prefs.gameVideos = value
+        _gameVideos.value = value
+    }
+
+    fun refreshSavedDetails() {
+        viewModelScope.launch { _savedDetails.value = SavedDetails(details.savedCount(), details.videoBytes()) }
+    }
+
+    fun clearSavedDetails() {
+        viewModelScope.launch {
+            details.clearAll()
+            _savedDetails.value = SavedDetails(details.savedCount(), details.videoBytes())
+            say("Descriptions and videos deleted. They are fetched again when needed")
         }
     }
 
@@ -784,6 +867,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _showHints.value = prefs.showHints
         _artBlur.value = prefs.artBlur
         _artDim.value = prefs.artDim
+        _gameVideos.value = prefs.gameVideos
+        _screenScraperUser.value = prefs.screenScraperUser
     }
 
     /** Plain text for bug reports: versions, emulators, settings and the recent log. No API key. */
@@ -800,6 +885,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 "${library.count { it.artworkUri != null }} with covers, ${library.count { it.heroUri != null }} with background images")
             appendLine("Collections: ${collections.value.size} (" +
                 "${collections.value.sumOf { it.gameIds.size }} entries)")
+            appendLine("ScreenScraper: developer ID in build=$screenScraperAvailable, account set=${_screenScraperUser.value != null}, " +
+                "videos=${_gameVideos.value}" + (details.blocked?.let { ", stopped: $it" } ?: ""))
             appendLine("Settings: theme=${_appTheme.value}, menu=${_menuStyle.value}, sort=${_sortOrder.value}, background=${_backgroundStyle.value}/${_backgroundPalette.value}, " +
                 "square=${_squareArt.value}, titles=${_showTitles.value}, dock=${_showDock.value}, hints=${_showHints.value}, swapAB=${_swapAB.value}")
             appendLine()

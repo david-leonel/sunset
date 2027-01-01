@@ -5,9 +5,11 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -583,6 +585,44 @@ fun RetroTypewriter(text: String, style: TextStyle, color: Color, modifier: Modi
     Text(shown, style = style, maxLines = 1, modifier = modifier)
 }
 
+/**
+ * Longer [text] typed out quickly (about a hundred letters a second) with a blinking underscore,
+ * like an RPG text box. As with [RetroTypewriter] the rest already takes its place, so the lines
+ * don't reflow while it types. Only what fits in [maxLines] is typed; the rest ends in "...".
+ */
+@Composable
+fun RetroTypedText(
+    text: String,
+    style: TextStyle,
+    color: Color,
+    modifier: Modifier = Modifier,
+    maxLines: Int = 2,
+) {
+    // Enough for the lines that show; typing further would only run behind the "...".
+    val shown = remember(text) { text.replace(Regex("""\s+"""), " ").trim().take(400) }
+    var typed by remember(shown) { mutableIntStateOf(0) }
+    val blink = rememberBlink(400)
+    LaunchedEffect(shown) {
+        while (typed < shown.length) {
+            delay(30)
+            typed = (typed + 3).coerceAtMost(shown.length)
+        }
+    }
+    val done = typed >= shown.length
+    val annotated = buildAnnotatedString {
+        withStyle(SpanStyle(color = color)) { append(shown.take(typed)) }
+        if (!done) withStyle(SpanStyle(color = if (blink) color else Color.Transparent)) { append("_") }
+        withStyle(SpanStyle(color = Color.Transparent)) { append(shown.drop(typed)) }
+    }
+    Text(
+        annotated,
+        style = style,
+        maxLines = maxLines,
+        overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+        modifier = modifier,
+    )
+}
+
 /** A row of segments filling up one by one and starting over, like a battery charging. */
 @Composable
 fun RetroSegments(modifier: Modifier = Modifier, segments: Int = 10) {
@@ -642,6 +682,67 @@ fun patternBrush(cell: Int, vararg rows: String): ShaderBrush {
     val bitmap = Bitmap.createBitmap(pixels, w, h, Bitmap.Config.ARGB_8888).asImageBitmap()
     return ShaderBrush(ImageShader(bitmap, TileMode.Repeated, TileMode.Repeated))
 }
+
+/**
+ * A window from an old OS: a paper panel with a teal title bar and its "- + x" buttons (x calls
+ * [onClose]). The [content] goes under the title bar.
+ */
+@Composable
+fun RetroWindow(
+    title: String,
+    onClose: () -> Unit,
+    modifier: Modifier = Modifier,
+    content: @Composable () -> Unit,
+) {
+    androidx.compose.foundation.layout.Column(
+        modifier.pixelPanel(fill = RetroTheme.Paper, outline = RetroTheme.Khaki, unit = 3.dp),
+    ) {
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .height(40.dp)
+                .background(RetroTheme.Teal)
+                .padding(start = 12.dp, end = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                title.uppercase(),
+                style = RetroTheme.label(12),
+                color = RetroTheme.Ink,
+                maxLines = 1,
+                modifier = Modifier.weight(1f),
+            )
+            Row(
+                horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(6.dp),
+                modifier = Modifier.padding(start = 16.dp),
+            ) {
+                listOf(PixelIcons.Minus, PixelIcons.Plus, PixelIcons.Cross).forEach { glyph ->
+                    Box(
+                        Modifier
+                            .size(28.dp)
+                            .pixelPanel(
+                                fill = RetroTheme.Paper,
+                                outline = RETRO_TITLE_EDGE,
+                                shadow = null,
+                                unit = 2.dp,
+                                light = Color.White,
+                                dark = Color(0xFFEFE2AE),
+                            )
+                            .then(if (glyph === PixelIcons.Cross) Modifier.clickable(onClick = onClose) else Modifier),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        PixelIcon(glyph, RetroTheme.Deep, Modifier.size(10.dp))
+                    }
+                }
+            }
+        }
+        // The line under the title bar.
+        Box(Modifier.fillMaxWidth().height(3.dp).background(RETRO_TITLE_EDGE))
+        content()
+    }
+}
+
+private val RETRO_TITLE_EDGE = Color(0xFF1E8C77)
 
 /** A small marigold label, for console names and tags. */
 @Composable

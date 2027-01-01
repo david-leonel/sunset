@@ -167,6 +167,26 @@ class ArtworkRepository(
         return added
     }
 
+    // ---- covers from ScreenScraper ----
+
+    /**
+     * Gives [game] the box cover ScreenScraper has, if it still has no artwork. It counts as found
+     * automatically, so a SteamGridDB lookup may replace it later (after a rename, for example).
+     */
+    suspend fun applyScreenScraperCover(game: Game, url: String) {
+        if (dao.artworkOf(game.id) != null) return
+        val file = newFile(game.id, "auto", "png")
+        download(url, file)
+        // ScreenScraper answers a missing image with a short text, not an error code.
+        val bounds = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        android.graphics.BitmapFactory.decodeFile(file.path, bounds)
+        if (bounds.outWidth <= 0) {
+            file.delete()
+            return
+        }
+        setArtwork(game.id, file)
+    }
+
     // ---- hero images (for the "Game artwork" background) ----
 
     /** Forgets the hero image of a game, so the next lookup fetches one for its new title. */

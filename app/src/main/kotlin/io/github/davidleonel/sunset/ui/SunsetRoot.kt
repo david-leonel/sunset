@@ -82,6 +82,19 @@ fun SunsetRoot(vm: MainViewModel = viewModel()) {
     val collections by vm.collections.collectAsStateWithLifecycle()
     val collapsedGroups by vm.collapsedGroups.collectAsStateWithLifecycle()
     val groupSorts by vm.groupSorts.collectAsStateWithLifecycle()
+    val screenScraperUser by vm.screenScraperUser.collectAsStateWithLifecycle()
+    val gameVideos by vm.gameVideos.collectAsStateWithLifecycle()
+    val savedDetails by vm.savedDetails.collectAsStateWithLifecycle()
+
+    // Descriptions and videos, once this build can use ScreenScraper and the user has signed in. The
+    // Retro theme shows them as you browse; both themes show them in the game info.
+    val detailsActions = remember(screenScraperUser) {
+        if (vm.screenScraperAvailable && screenScraperUser != null) {
+            DetailsActions(details = vm::gameDetails, video = vm::gameVideo)
+        } else {
+            null
+        }
+    }
 
     // The image behind the games: the one in focus (reported by the games view), or the first one
     // there is, so the Apps page and the previews in Settings and Setup have something to show.
@@ -253,6 +266,8 @@ fun SunsetRoot(vm: MainViewModel = viewModel()) {
                         onAddToGames = vm::moveToGames,
                         onHideApp = vm::hideApp,
                         onRemoveShortcut = vm::removeShortcut,
+                        details = detailsActions,
+                        emulatorChoices = choices,
                     ) else GamesScreen(
                         games = inGames,
                         hasAccess = hasAccess,
@@ -394,6 +409,14 @@ fun SunsetRoot(vm: MainViewModel = viewModel()) {
                         onCreateCollection = { vm.createCollection(it) },
                         onRenameCollection = vm::renameCollection,
                         onDeleteCollection = vm::deleteCollection,
+                        screenScraperAvailable = vm.screenScraperAvailable,
+                        screenScraperUser = screenScraperUser,
+                        onSetScreenScraperAccount = vm::setScreenScraperAccount,
+                        gameVideos = gameVideos,
+                        onGameVideos = vm::setGameVideos,
+                        savedDetails = savedDetails,
+                        onRefreshSavedDetails = vm::refreshSavedDetails,
+                        onClearSavedDetails = vm::clearSavedDetails,
                     )
                 }
             }

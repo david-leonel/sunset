@@ -92,8 +92,15 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.util.lerp
+import androidx.compose.foundation.ScrollState
+import androidx.compose.foundation.gestures.animateScrollBy
+import androidx.compose.foundation.layout.offset
+import androidx.compose.runtime.key
+import kotlinx.coroutines.Job
 import io.github.davidleonel.sunset.data.CollectionInfo
+import io.github.davidleonel.sunset.data.DetailsResult
 import io.github.davidleonel.sunset.data.Emulators
+import java.io.File
 import io.github.davidleonel.sunset.data.Game
 import io.github.davidleonel.sunset.data.GameKind
 import io.github.davidleonel.sunset.data.Platforms
@@ -176,6 +183,36 @@ private fun List<Game>.atPage(page: Int): Game? = if (isEmpty()) null else this[
 private fun pageOfIndex(page: Int, gameCount: Int, index: Int): Int =
     if (loops(gameCount)) page - page.mod(gameCount) + index else index
 
+/** How long a game stays in focus before its description and video are fetched, so scrolling past costs nothing. */
+private const val DETAILS_DELAY_MS = 700L
+
+/** What starts [game]: its own emulator, the platform's from Settings, the first installed one, or an app. */
+private fun playsWith(game: Game, choices: Map<String, String>, installed: Set<String>): String {
+    if (game.kind != GameKind.ROM) return "Android app"
+    val platform = Platforms.byId(game.platformId) ?: return "Unknown system"
+    val own = game.emulatorId?.let { Emulators.byId(it) }
+        ?.takeIf { it.id in installed && it in Emulators.candidates(platform) }
+    val emulator = own ?: Emulators.resolve(platform, choices, installed)
+    return emulator?.name ?: if (platform.recomp) "${platform.name} (not installed)" else "None installed"
+}
+
+/** Holding the confirm button this long opens the game info instead of playing. */
+private const val HOLD_MS = 450L
+
+/** The confirm button while it is down: the game it went down on, and whether holding it has already acted. */
+private class HeldButton {
+    var game: Game? = null
+    var fired = false
+    var job: Job? = null
+
+    fun reset() {
+        job?.cancel()
+        job = null
+        game = null
+        fired = false
+    }
+}
+
 /** One row of a pop-up menu. */
 private data class MenuEntry(val label: String, val checked: Boolean, val onPick: () -> Unit)
 
@@ -253,6 +290,10 @@ fun GroupsScreen(
     onAddToGames: (Game) -> Unit,
     onHideApp: (Game) -> Unit,
     onRemoveShortcut: (Game) -> Unit,
+    /** Descriptions and videos from ScreenScraper (with an account), or null. */
+    details: DetailsActions? = null,
+    /** The emulator picked per platform in Settings, for "plays with" in the game info. */
+    emulatorChoices: Map<String, String> = emptyMap(),
 ) {
     val focus = remember { FocusRequester() }
     val scope = rememberCoroutineScope()
@@ -367,6 +408,40 @@ fun GroupsScreen(
         if (showingApps && !barFocus) focusFirstApp() else runCatching { focus.requestFocus() }
     }
 
+    // ScreenScraper: once the selected game has stayed in focus for a moment, its description types
+    // out in the bottom box and its video starts in a TV over the carousel. Moving on drops both at
+    // once; a lookup that was running still finishes (and is saved) in the background.
+    var detailsResult by remember { mutableStateOf<DetailsResult?>(null) }
+    var detailsWaiting by remember { mutableStateOf(false) }
+    var video by remember { mutableStateOf<File?>(null) }
+    LaunchedEffect(current?.id, details, retro) {
+        detailsResult = null
+        detailsWaiting = false
+        video = null
+        val game = current ?: return@LaunchedEffect
+        // The bottom box and the TV are the Retro theme's; Modern only shows details in the game info.
+        val actions = details?.takeIf { retro } ?: return@LaunchedEffect
+        delay(DETAILS_DELAY_MS)
+        detailsWaiting = true
+        val result = actions.details(game)
+        detailsResult = result
+        detailsWaiting = false
+        val found = result.details?.takeIf { it.found } ?: return@LaunchedEffect
+        video = actions.video(game, found)
+    }
+    // The game info overlay, opened by holding a game: which game, and how far its description is scrolled.
+    var infoGameId by remember { mutableStateOf<Long?>(null) }
+    val infoGame = infoGameId?.let { id -> all.firstOrNull { it.id == id } }
+    val infoScroll = remember(infoGameId) { ScrollState(0) }
+    // Holding the confirm button: a short press plays, a long one opens the game info instead.
+    val hold = remember { HeldButton() }
+
+    // The TV only shows while the carousel stands still and a console has the focus (and not under
+    // the game info, which plays the video itself).
+    val carouselMoving = rowPager.isScrollInProgress ||
+        (currentGroup?.let { pagerFor(it.id).isScrollInProgress } == true)
+    val tvVideo = video.takeIf { !carouselMoving && !barFocus && infoGame == null }
+
     // The blurred artwork background follows the selected game.
     val focusedArt = current?.let { it.heroUri ?: it.artworkUri }
     LaunchedEffect(focusedArt, view) {
@@ -379,6 +454,7 @@ fun GroupsScreen(
         if (showingApps && !appsFocused) scope.launch { focusFirstApp() }
     }
     BackHandler(enabled = menu != null) { menu = null }
+    BackHandler(enabled = infoGame != null) { infoGameId = null }
 
     // L2 / R2 badge, as in the other menu styles.
     var jumpLabel by remember { mutableStateOf<String?>(null) }
@@ -490,9 +566,38 @@ fun GroupsScreen(
             }
             .focusRequester(focus)
             .onPreviewKeyEvent { event ->
-                if (event.type != KeyEventType.KeyDown || editing != null) return@onPreviewKeyEvent false
+                if (editing != null) return@onPreviewKeyEvent false
                 val confirm = if (swapAB) Key.ButtonB else Key.ButtonA
                 val back = if (swapAB) Key.ButtonA else Key.ButtonB
+                val confirmKeys = setOf(confirm, Key.DirectionCenter, Key.Enter, Key.NumPadEnter)
+
+                // Letting go of a held confirm button: a short press plays the game it went down on.
+                if (event.type == KeyEventType.KeyUp && event.key in confirmKeys && hold.game != null) {
+                    val game = hold.game
+                    val fired = hold.fired
+                    hold.reset()
+                    if (!fired && game != null) onLaunch(game)
+                    return@onPreviewKeyEvent true
+                }
+                if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                // Held down, the button repeats; only the first press counts.
+                if (event.key in confirmKeys && event.nativeKeyEvent.repeatCount > 0) return@onPreviewKeyEvent true
+                // Another button while it is held: neither play nor open the info.
+                if (event.key !in confirmKeys && hold.game != null) hold.reset()
+
+                // The game info: A plays, X edits, Y favorites, up / down scroll, B closes (BackHandler).
+                val info = infoGame
+                if (info != null) {
+                    return@onPreviewKeyEvent when (event.key) {
+                        in confirmKeys -> { infoGameId = null; onLaunch(info); true }
+                        Key.ButtonX -> { infoGameId = null; editing = info; true }
+                        Key.ButtonY -> { onToggleFavorite(info); true }
+                        Key.DirectionUp -> { scope.launch { infoScroll.animateScrollBy(-160f) }; true }
+                        Key.DirectionDown -> { scope.launch { infoScroll.animateScrollBy(160f) }; true }
+                        back, Key.Back, Key.Escape -> false
+                        else -> true
+                    }
+                }
 
                 val open = menu
                 if (open != null) {
@@ -574,8 +679,20 @@ fun GroupsScreen(
                     Key.ButtonX -> { current?.let { editing = it }; true }
                     Key.ButtonY -> { openConsoleMenu(group, collapsed); true }
                     confirm, Key.DirectionCenter, Key.Enter, Key.NumPadEnter -> {
-                        // A on a collapsed console opens it; otherwise it launches the selected game.
-                        if (collapsed) onGroupCollapsed(group.id, false) else current?.let(onLaunch)
+                        // A on a collapsed console opens it. On a game it waits: let go quickly and the
+                        // game starts (see the KeyUp above), hold it and the game info opens.
+                        val game = current
+                        if (collapsed || game == null) {
+                            if (collapsed) onGroupCollapsed(group.id, false)
+                        } else {
+                            hold.reset()
+                            hold.game = game
+                            hold.job = scope.launch {
+                                delay(HOLD_MS)
+                                hold.fired = true
+                                infoGameId = game.id
+                            }
+                        }
                         true
                     }
                     else -> false
@@ -728,7 +845,8 @@ fun GroupsScreen(
                             onSortClick = ::openSortMenu,
                             onHeaderPlaced = { id, anchor -> headerAnchors[id] = anchor },
                             onLaunch = onLaunch,
-                            onEdit = { editing = it },
+                            onHold = { infoGameId = it.id },
+                            tvVideo = tvVideo,
                             modifier = Modifier.fillMaxSize(),
                         )
                 }
@@ -740,6 +858,9 @@ fun GroupsScreen(
                 GameInfoBar(
                     console = shownGroup.title,
                     title = current?.title ?: "${shownGroup.games.size} games hidden",
+                    withDetails = details != null,
+                    detailsResult = detailsResult,
+                    detailsWaiting = detailsWaiting,
                 )
             }
 
@@ -769,6 +890,21 @@ fun GroupsScreen(
                     modifier = Modifier.padding(horizontal = 36.dp, vertical = 16.dp),
                 )
             }
+        }
+
+        infoGame?.let { game ->
+            GameInfoOverlay(
+                game = game,
+                playsWith = playsWith(game, emulatorChoices, installedEmulators),
+                collectionNames = collections.filter { game.id in it.gameIds }.map { it.name },
+                details = details,
+                scroll = infoScroll,
+                swapAB = swapAB,
+                onClose = { infoGameId = null },
+                onPlay = { infoGameId = null; onLaunch(game) },
+                onEdit = { infoGameId = null; editing = game },
+                onToggleFavorite = { onToggleFavorite(game) },
+            )
         }
 
         menu?.let { open ->
@@ -829,14 +965,23 @@ private fun Modifier.anchoredTo(anchor: MenuAnchor): Modifier = layout { measura
  * of the game in focus.
  */
 @Composable
-private fun GameInfoBar(console: String, title: String, modifier: Modifier = Modifier) {
+private fun GameInfoBar(
+    console: String,
+    title: String,
+    modifier: Modifier = Modifier,
+    /** Retro with ScreenScraper: the box is taller and has room for the game's facts and description. */
+    withDetails: Boolean = false,
+    detailsResult: DetailsResult? = null,
+    /** The lookup is running: a blinking cursor waits where the description will be. */
+    detailsWaiting: Boolean = false,
+) {
     if (LocalRetro.current) {
         // Retro: a text box from an old RPG, the console in a marigold tag and the title after it.
-        Row(
+        Column(
             modifier
                 .fillMaxWidth()
                 .padding(start = 16.dp, end = 20.dp, top = 8.dp, bottom = 10.dp)
-                .height(52.dp)
+                .height(if (withDetails) 124.dp else 52.dp)
                 .pixelPanel(
                     fill = RetroTheme.Paper.copy(alpha = 0.95f),
                     outline = RetroTheme.Khaki,
@@ -845,20 +990,48 @@ private fun GameInfoBar(console: String, title: String, modifier: Modifier = Mod
                     dark = Color(0xFFEFE2AE),
                 )
                 .padding(horizontal = 6.dp),
-            verticalAlignment = Alignment.CenterVertically,
         ) {
-            RetroTag(Modifier.height(32.dp)) {
-                Text(console.uppercase(), style = RetroTheme.label(12), color = RetroTheme.Ink, maxLines = 1)
+            val found = detailsResult?.details?.takeIf { it.found }
+            Row(Modifier.fillMaxWidth().height(40.dp), verticalAlignment = Alignment.CenterVertically) {
+                RetroTag(Modifier.height(32.dp)) {
+                    Text(console.uppercase(), style = RetroTheme.label(12), color = RetroTheme.Ink, maxLines = 1)
+                }
+                PixelIcon(PixelIcons.ArrowRight, RetroTheme.Tomato, Modifier.padding(start = 14.dp).size(width = 8.dp, height = 14.dp))
+                Text(
+                    title,
+                    style = MaterialTheme.typography.titleMedium.copy(fontSize = 21.sp),
+                    color = RetroTheme.Deep,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(start = 10.dp).weight(1f),
+                )
+                val facts = found?.facts().orEmpty()
+                if (facts.isNotEmpty()) {
+                    Text(
+                        facts,
+                        style = MaterialTheme.typography.labelLarge,
+                        color = RetroTheme.DeepSoft,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(start = 16.dp, end = 4.dp).widthIn(max = 420.dp),
+                    )
+                }
             }
-            PixelIcon(PixelIcons.ArrowRight, RetroTheme.Tomato, Modifier.padding(start = 14.dp).size(width = 8.dp, height = 14.dp))
-            Text(
-                title,
-                style = MaterialTheme.typography.titleMedium.copy(fontSize = 21.sp),
-                color = RetroTheme.Deep,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.padding(start = 10.dp),
-            )
+            if (withDetails) {
+                val style = MaterialTheme.typography.bodyLarge.copy(fontSize = 18.sp, lineHeight = 24.sp)
+                val textModifier = Modifier.fillMaxWidth().padding(start = 4.dp, end = 4.dp, top = 6.dp)
+                val description = found?.description
+                when {
+                    description != null -> key(description) {
+                        RetroTypedText(description, style = style, color = RetroTheme.Deep, modifier = textModifier)
+                    }
+                    detailsWaiting -> RetroTypedText("", style = style, color = RetroTheme.Deep, modifier = textModifier)
+                    detailsResult == null -> Unit
+                    found != null -> Text("No description on ScreenScraper yet.", style = style, color = RetroTheme.DeepSoft, modifier = textModifier)
+                    detailsResult.error != null -> Text(detailsResult.error, style = style, color = RetroTheme.DeepSoft, maxLines = 2, modifier = textModifier)
+                    detailsResult.details?.found == false -> Text("ScreenScraper doesn't know this game.", style = style, color = RetroTheme.DeepSoft, modifier = textModifier)
+                }
+            }
         }
         return
     }
@@ -1117,7 +1290,10 @@ private fun GroupList(
     /** Reports where each console's header is, so its menu can open there. */
     onHeaderPlaced: (String, MenuAnchor) -> Unit,
     onLaunch: (Game) -> Unit,
-    onEdit: (Game) -> Unit,
+    /** Holding a game (a long press) opens its info. */
+    onHold: (Game) -> Unit,
+    /** The video of the selected game, played in a TV over the console in focus. Null for none. */
+    tvVideo: File? = null,
     modifier: Modifier = Modifier,
 ) {
     // Read through a State so the pager always sees the current list.
@@ -1177,8 +1353,21 @@ private fun GroupList(
                             showTitles = showTitles,
                             onFocus = { onFocus(group) },
                             onLaunch = onLaunch,
-                            onEdit = onEdit,
+                            onHold = onHold,
+                            hideSelected = focused && tvVideo != null,
                         )
+                        // The selected game's video, in a TV standing in front of its case (the
+                        // carousel's middle, above the title). Another game's video is a new TV, so
+                        // it switches on again.
+                        val shownVideo = tvVideo
+                        if (focused && shownVideo != null) {
+                            key(shownVideo) {
+                                RetroTv(
+                                    shownVideo,
+                                    Modifier.align(Alignment.Center).offset(y = -titleSpace / 2).height(coverHeight),
+                                )
+                            }
+                        }
                     }
                 }
             }
@@ -1352,13 +1541,20 @@ private fun GroupRow(
     showTitles: Boolean,
     onFocus: () -> Unit,
     onLaunch: (Game) -> Unit,
-    onEdit: (Game) -> Unit,
+    /** Holding a game (a long press) opens its info. */
+    onHold: (Game) -> Unit,
+    /** The selected game's TV stands in its place, so its case steps aside. */
+    hideSelected: Boolean = false,
 ) {
     val scope = rememberCoroutineScope()
     // Read through a State so the pager always sees the current list.
     val gamesState = rememberUpdatedState(games)
+    val hideState = rememberUpdatedState(hideSelected)
     val rowScale by animateFloatAsState(if (focused) 1f else 0.9f, label = "rowScale")
     val rowDim by animateFloatAsState(if (focused) 0f else 0.3f, label = "rowDim")
+    val retro = LocalRetro.current
+    // Only the console in focus sways, so the other rows never redraw for it.
+    val sway = if (retro && focused) rememberCaseSway() else null
 
     Column(Modifier.fillMaxWidth()) {
         HorizontalPager(
@@ -1371,35 +1567,57 @@ private fun GroupRow(
             // No game ids as keys: a looping carousel shows the same game on many pages.
         ) { page ->
             val game = gamesState.value.atPage(page) ?: return@HorizontalPager
+            // Pages from the selected cover: negative to the left, positive to the right.
+            val offset = { page - pager.currentPage - pager.currentPageOffsetFraction }
             // 0 for the selected cover, 1 for covers one page or more away.
-            val distance = {
-                ((pager.currentPage - page) + pager.currentPageOffsetFraction).absoluteValue.coerceIn(0f, 1f)
+            val distance = { offset().absoluteValue.coerceIn(0f, 1f) }
+            val onClick = {
+                // The selected cover of the console in focus launches. Anything else is selected first.
+                if (focused && page == pager.currentPage) {
+                    onLaunch(game)
+                } else {
+                    onFocus()
+                    if (page != pager.currentPage) scope.launch { pager.animateScrollToPage(page) }
+                }
             }
-            GameCard(
-                game = game,
-                dim = { maxOf(lerp(0f, 0.45f, distance()), rowDim) },
-                highlight = { focused && distance() < 0.5f },
-                onClick = {
-                    // The selected cover of the console in focus launches. Anything else is selected first.
-                    if (focused && page == pager.currentPage) {
-                        onLaunch(game)
-                    } else {
-                        onFocus()
-                        if (page != pager.currentPage) scope.launch { pager.animateScrollToPage(page) }
-                    }
-                },
-                onLongClick = { onEdit(game) },
-                shape = RoundedCornerShape(20.dp),
-                modifier = Modifier
-                    .height(coverHeight)
-                    // Scale only. Changing alpha here would flatten the card into an offscreen layer
-                    // and clip its shadow at the edges.
-                    .graphicsLayer {
-                        val scale = lerp(1f, 0.84f, distance()) * rowScale
-                        scaleX = scale
-                        scaleY = scale
-                    },
-            )
+            // Scale only. Changing alpha here would flatten the card into an offscreen layer and clip
+            // its shadow at the edges.
+            val scaled = Modifier.height(coverHeight).graphicsLayer {
+                val scale = lerp(1f, 0.84f, distance()) * rowScale
+                scaleX = scale
+                scaleY = scale
+                // Fully hidden (not faded), so the shadow never ends up in an offscreen layer.
+                alpha = if (hideState.value && distance() < 0.5f) 0f else 1f
+            }
+            if (retro) {
+                // Retro: every game is a 3D case. The ones on either side turn to face the middle,
+                // the one in focus sways gently.
+                GameBox3D(
+                    game = game,
+                    angle = { caseAngle(offset()) + (sway?.value ?: 0f) * (1f - distance()) },
+                    modifier = scaled.fillMaxWidth().focusBrackets({ focused && distance() < 0.5f }),
+                ) {
+                    GameCard(
+                        game = game,
+                        dim = { maxOf(lerp(0f, 0.45f, distance()), rowDim) },
+                        highlight = { focused && distance() < 0.5f },
+                        onClick = onClick,
+                        onLongClick = { onHold(game) },
+                        inCase = true,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                }
+            } else {
+                GameCard(
+                    game = game,
+                    dim = { maxOf(lerp(0f, 0.45f, distance()), rowDim) },
+                    highlight = { focused && distance() < 0.5f },
+                    onClick = onClick,
+                    onLongClick = { onHold(game) },
+                    shape = RoundedCornerShape(20.dp),
+                    modifier = scaled,
+                )
+            }
         }
 
         if (showTitles) {

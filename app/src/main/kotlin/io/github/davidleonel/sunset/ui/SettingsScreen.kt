@@ -34,6 +34,10 @@ import androidx.compose.material3.ListItem
 import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Slider
@@ -54,6 +58,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import io.github.davidleonel.sunset.data.BackgroundPalette
 import io.github.davidleonel.sunset.data.AppTheme
+import io.github.davidleonel.sunset.data.SavedDetails
 import io.github.davidleonel.sunset.data.BackgroundStyle
 import io.github.davidleonel.sunset.data.CollectionInfo
 import io.github.davidleonel.sunset.data.Emulators
@@ -125,7 +130,18 @@ fun SettingsScreen(
     onCreateCollection: (String) -> Unit,
     onRenameCollection: (CollectionInfo, String) -> Unit,
     onDeleteCollection: (CollectionInfo) -> Unit,
+    /** This build has Sunset's ScreenScraper developer credentials. */
+    screenScraperAvailable: Boolean,
+    screenScraperUser: String?,
+    onSetScreenScraperAccount: (user: String, password: String) -> Unit,
+    gameVideos: Boolean,
+    onGameVideos: (Boolean) -> Unit,
+    savedDetails: SavedDetails,
+    onRefreshSavedDetails: () -> Unit,
+    onClearSavedDetails: () -> Unit,
 ) {
+    var showAccountDialog by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) { onRefreshSavedDetails() }
     var showSortDialog by remember { mutableStateOf(false) }
     var showEmulatorStatus by remember { mutableStateOf(false) }
     var showRestoreConfirm by remember { mutableStateOf(false) }
@@ -238,6 +254,59 @@ fun SettingsScreen(
                         }
                     },
                     modifier = Modifier.clickable(enabled = hasApiKey && artworkStatus == null, onClick = onFetchArtwork),
+                )
+            }
+
+            item { SectionHeader("Descriptions and videos") }
+            item {
+                ListItem(
+                    headlineContent = { Text("ScreenScraper account") },
+                    supportingContent = {
+                        Text(
+                            when {
+                                screenScraperUser != null -> "Signed in as $screenScraperUser. Tap to change or remove"
+                                else -> "Not set. A free account at screenscraper.fr gives each game a description and a gameplay video"
+                            },
+                        )
+                    },
+                    modifier = Modifier.clickable { showAccountDialog = true },
+                )
+            }
+            item {
+                ListItem(
+                    headlineContent = { Text("Play game videos") },
+                    supportingContent = {
+                        Text("A short clip plays when you stay on a game. Each is downloaded the first time (a few MB), up to 1 GB is kept")
+                    },
+                    trailingContent = { Switch(checked = gameVideos, onCheckedChange = null) },
+                    modifier = Modifier.clickable { onGameVideos(!gameVideos) },
+                )
+            }
+            item {
+                val (games, bytes) = savedDetails
+                val nothing = games == 0 && bytes <= 0L
+                ListItem(
+                    headlineContent = { Text("Saved descriptions and videos") },
+                    supportingContent = {
+                        Text(
+                            if (nothing) "None yet"
+                            else "$games ${if (games == 1) "game" else "games"}, videos ${formatBytes(bytes)}. " +
+                                "Tap to delete them all (they are fetched again when needed)",
+                        )
+                    },
+                    modifier = Modifier.clickable(enabled = !nothing, onClick = onClearSavedDetails),
+                )
+            }
+            item {
+                Text(
+                    when {
+                        !screenScraperAvailable ->
+                            "This build doesn't have Sunset's ScreenScraper developer ID yet, so descriptions and videos are off."
+                        else -> "Shown in the Retro theme's Groups menu style: the description in the box at the bottom, the video in a TV."
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
                 )
             }
 
@@ -531,6 +600,46 @@ fun SettingsScreen(
                 TextButton(onClick = { onSetApiKey(keyText); showKeyDialog = false }) { Text("Save") }
             },
             dismissButton = { TextButton(onClick = { showKeyDialog = false }) { Text("Cancel") } },
+        )
+    }
+
+    if (showAccountDialog) {
+        var userText by remember { mutableStateOf(screenScraperUser.orEmpty()) }
+        var passwordText by remember { mutableStateOf("") }
+        AlertDialog(
+            onDismissRequest = { showAccountDialog = false },
+            title = { Text("ScreenScraper account") },
+            text = {
+                Column {
+                    Text(
+                        "Sign up for free at screenscraper.fr and enter the same username and password here. " +
+                            "Your account gives you your own daily limit. The password stays on this device and isn't in backups. " +
+                            "Leave the username empty and save to remove the account.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    OutlinedTextField(
+                        value = userText,
+                        onValueChange = { userText = it },
+                        label = { Text("Username") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth().padding(top = 12.dp),
+                    )
+                    OutlinedTextField(
+                        value = passwordText,
+                        onValueChange = { passwordText = it },
+                        label = { Text("Password") },
+                        singleLine = true,
+                        visualTransformation = PasswordVisualTransformation(),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                        modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { onSetScreenScraperAccount(userText, passwordText); showAccountDialog = false }) { Text("Save") }
+            },
+            dismissButton = { TextButton(onClick = { showAccountDialog = false }) { Text("Cancel") } },
         )
     }
 
@@ -848,6 +957,14 @@ internal fun ChoiceRow(
             trailing()
         }
     }
+}
+
+/** "340 MB", "1.2 GB". */
+private fun formatBytes(bytes: Long): String = when {
+    bytes >= 1L shl 30 -> "%.1f GB".format(bytes / (1L shl 30).toDouble())
+    bytes >= 1L shl 20 -> "${bytes shr 20} MB"
+    bytes <= 0L -> "0 MB"
+    else -> "${(bytes shr 10).coerceAtLeast(1)} KB"
 }
 
 /** Three small dots showing the accent colours of a palette. */

@@ -53,13 +53,38 @@ you go, and `Settings > Run setup again` brings it back.
 - **Modern**: Material You. Colors from your wallpaper, rounded shapes, the system font.
 - **Retro**: pixel art in a warm 70s palette: butter yellow paper, tomato, marigold, mint, teal and deep teal,
   with soft edges and translucent shadows instead of black outlines. Pixel fonts, corners cut in pixel steps,
-  window-style menus with "- + x" title bars and pixel hearts for favorites. The item in focus is marked by
-  pixel corner brackets that move in and out. Waits get retro loaders: marching blocks while scanning, an
+  window-style menus with "- + x" title bars and pixel hearts for favorites. In the Carousel and Groups styles
+  every game is a 3D case with a spine (the cover art wrapping round, with the title down it): the cases on
+  either side turn to face the middle, and the one in focus is held at an angle and sways slowly. The item in
+  focus is marked by pixel corner brackets that move in and out. Waits get retro loaders: marching blocks while scanning, an
   hourglass with typed-out text at start-up, and a segment bar while a game launches. The backgrounds become pixel
   art with a faint linen texture: "Dithered sky", "Pixel desktop" (old OS windows drifting past sparkles),
   "Pixel sunset" (the Waves style: a striped sun setting over the sea, its rays turning slowly while its
   reflection sways and glints come and go on the water) and a pixelated "Game artwork". They redraw 15 times a
   second.
+
+## Descriptions and videos (ScreenScraper)
+
+In the Retro theme's Groups menu style, a game that stays in focus for a moment gets its description, its year,
+genre and player count (in the box at the bottom, typed out) and a short gameplay video, played without sound in a
+pixel-art TV in front of its case. They come from [ScreenScraper](https://www.screenscraper.fr), like in ES-DE and
+RetroHrai, and are fetched on demand: the first time you stay on a game, one lookup and one video download (a few
+MB). Both are kept, videos up to 1 GB (the ones played longest ago are deleted first). Games are found by their
+file's checksums and size, or by name for large disc images and for recomps. A game without a cover also gets
+ScreenScraper's box art.
+
+You need a free ScreenScraper account: enter it under `Settings > Descriptions and videos`. It stays on the device
+and isn't in backups. The build also needs Sunset's ScreenScraper developer credentials, which are kept out of git.
+Put them in `local.properties`:
+
+```
+screenscraper.devid=...
+screenscraper.devpassword=...
+```
+
+(or set `SCREENSCRAPER_DEVID` and `SCREENSCRAPER_DEVPASSWORD`). Without them, descriptions and videos are off.
+For testing, debug builds accept `screenscraper.apibase=http://localhost:8080/api2/` to use a stand-in server
+through `adb reverse`; release builds always use ScreenScraper.
 
 The Retro fonts are [Pixelify Sans](https://github.com/eifetx/Pixelify-Sans) and
 [Press Start 2P](https://fonts.google.com/specimen/Press+Start+2P), both under the SIL Open Font License 1.1. They are
@@ -109,7 +134,7 @@ the Apps page, and so do ports you installed some other way. To fetch this, Suns
 | Input | Action |
 |---|---|
 | D-pad left / right | Move through the games |
-| A | Launch the selected game |
+| A | Launch the selected game. Groups: launches when you let go; hold it for half a second to open the game info instead |
 | X or Y | Edit the selected game (Groups: X edits, Y opens the console's menu to collapse it or change its sort order) |
 | L1 / R1 | Previous / next platform (Groups: Favorites and collections) |
 | L2 / R2 | Previous / next letter (A-Z order), otherwise ten games back / ahead |
@@ -117,7 +142,12 @@ the Apps page, and so do ports you installed some other way. To fetch this, Suns
 | Select | Apps page |
 | Start | Settings |
 | B | Back |
-| Touch | Tap the selected game to launch it, long-press to edit |
+| Touch | Tap the selected game to launch it, long-press to edit (Groups: long-press opens the game info) |
+
+**Game info (Groups):** hold A on a game, or long-press it, to see everything about it over the games view: its
+case (or its video), platform, ScreenScraper's description and facts (with an account), and its place in the library:
+the emulator it plays with, when it was last played and added, its file, size and folder, and its collections. In
+there, A plays, X edits, Y favorites, up / down scroll the description and B closes. The buttons can be tapped too.
 
 If A and B are the wrong way round: `Settings > Swap A and B buttons`.
 

@@ -110,6 +110,20 @@ class Prefs(context: Context) {
         get() = sp.getFloat("art_dim", 0.5f)
         set(value) = sp.edit().putFloat("art_dim", value).apply()
 
+    /** The user's ScreenScraper account, for game descriptions and videos (their own daily quota). */
+    var screenScraperUser: String?
+        get() = sp.getString("ss_user", null)
+        set(value) = sp.edit().putString("ss_user", value).apply()
+
+    var screenScraperPassword: String?
+        get() = sp.getString("ss_password", null)
+        set(value) = sp.edit().putString("ss_password", value).apply()
+
+    /** Download and play a short gameplay video of the game in focus. */
+    var gameVideos: Boolean
+        get() = sp.getBoolean("game_videos", true)
+        set(value) = sp.edit().putBoolean("game_videos", value).apply()
+
     /** Ids of games the hero image lookup has already tried. */
     var heroTried: Set<String>
         get() = sp.getStringSet("hero_tried", emptySet())?.toSet() ?: emptySet()
@@ -180,11 +194,11 @@ class Prefs(context: Context) {
         return result
     }
 
-    /** Replaces all settings with those from [json]. The API key stays as it is. */
+    /** Replaces all settings with those from [json]. The API key and the ScreenScraper account stay as they are. */
     fun importJson(json: JSONObject) {
         val editor = sp.edit()
         for (key in sp.all.keys) {
-            if (key != "steamgriddb_key") editor.remove(key)
+            if (key !in KEPT_ON_RESTORE) editor.remove(key)
         }
         for (key in json.keys()) {
             if (key in EXCLUDED_FROM_BACKUP) continue
@@ -207,7 +221,9 @@ class Prefs(context: Context) {
     }
 
     private companion object {
-        val EXCLUDED_FROM_BACKUP = setOf("steamgriddb_key", "art_tried", "hero_tried")
+        /** Secrets stay on the device: a backup file can end up in a chat or a cloud drive. */
+        val KEPT_ON_RESTORE = setOf("steamgriddb_key", "ss_user", "ss_password")
+        val EXCLUDED_FROM_BACKUP = KEPT_ON_RESTORE + setOf("art_tried", "hero_tried")
     }
 
     /** The emulator the user explicitly picked for a platform, or null for "automatic". */

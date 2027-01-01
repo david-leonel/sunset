@@ -65,6 +65,7 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.key.Key
@@ -512,6 +513,8 @@ fun GamesScreen(
                         val cardWidth = if (squareArt) cardHeight else cardHeight * 2f / 3f
                         // Read maxWidth here: inside the Column below it can't be accessed implicitly.
                         val sidePadding = ((maxWidth - cardWidth) / 2).coerceAtLeast(0.dp)
+                        val retro = LocalRetro.current
+                        val sway = if (retro) rememberCaseSway() else null
 
                         Column(
                             Modifier.fillMaxSize(),
@@ -529,33 +532,51 @@ fun GamesScreen(
                                 key = { shownState.value.getOrNull(it)?.id ?: it.toLong() },
                             ) { page ->
                                 val game = shownState.value.getOrNull(page) ?: return@HorizontalPager
+                                // Pages from the centred card: negative to the left, positive to the right.
+                                val offset = { page - pagerState.currentPage - pagerState.currentPageOffsetFraction }
                                 // 0 for the centred card, 1 for cards one page or more away.
-                                val distance = {
-                                    ((pagerState.currentPage - page) + pagerState.currentPageOffsetFraction)
-                                        .absoluteValue.coerceIn(0f, 1f)
+                                val distance = { offset().absoluteValue.coerceIn(0f, 1f) }
+                                val onClick: () -> Unit = {
+                                    if (page == pagerState.currentPage) {
+                                        onLaunch(game)
+                                    } else {
+                                        scope.launch { pagerState.animateScrollToPage(page) }
+                                    }
                                 }
-                                GameCard(
-                                    game = game,
-                                    dim = { lerp(0f, 0.45f, distance()) },
-                                    highlight = { distance() < 0.5f },
-                                    onClick = {
-                                        if (page == pagerState.currentPage) {
-                                            onLaunch(game)
-                                        } else {
-                                            scope.launch { pagerState.animateScrollToPage(page) }
-                                        }
-                                    },
-                                    onLongClick = { editing = game },
-                                    modifier = Modifier
-                                        .height(cardHeight)
-                                        // Scale only. Changing alpha here would flatten the card into an
-                                        // offscreen layer and clip its shadow at the edges.
-                                        .graphicsLayer {
-                                            val scale = lerp(1f, 0.84f, distance())
-                                            scaleX = scale
-                                            scaleY = scale
-                                        },
-                                )
+                                // Scale only. Changing alpha here would flatten the card into an
+                                // offscreen layer and clip its shadow at the edges.
+                                val scaled = Modifier.height(cardHeight).graphicsLayer {
+                                    val scale = lerp(1f, 0.84f, distance())
+                                    scaleX = scale
+                                    scaleY = scale
+                                }
+                                if (retro) {
+                                    // Retro: 3D cases, as in the Groups style.
+                                    GameBox3D(
+                                        game = game,
+                                        angle = { caseAngle(offset()) + (sway?.value ?: 0f) * (1f - distance()) },
+                                        modifier = scaled.fillMaxWidth().focusBrackets({ distance() < 0.5f }),
+                                    ) {
+                                        GameCard(
+                                            game = game,
+                                            dim = { lerp(0f, 0.45f, distance()) },
+                                            highlight = { distance() < 0.5f },
+                                            onClick = onClick,
+                                            onLongClick = { editing = game },
+                                            inCase = true,
+                                            modifier = Modifier.fillMaxSize(),
+                                        )
+                                    }
+                                } else {
+                                    GameCard(
+                                        game = game,
+                                        dim = { lerp(0f, 0.45f, distance()) },
+                                        highlight = { distance() < 0.5f },
+                                        onClick = onClick,
+                                        onLongClick = { editing = game },
+                                        modifier = scaled,
+                                    )
+                                }
                             }
                             }
 
@@ -675,16 +696,23 @@ internal fun GameCard(
      * drawing, so it may change every frame.
      */
     highlight: () -> Boolean = { false },
+    /** The front of a [GameBox3D]: the case draws the shadow and the focus brackets itself. */
+    inCase: Boolean = false,
 ) {
     val scrim = MaterialTheme.colorScheme.surface
     val retro = LocalRetro.current
     // Retro: pixel corners, a solid frame and a hard shadow instead of rounded corners and a soft one.
-    val cardShape = if (retro) RetroCardShape else shape
+    // A case's front has square corners, so it meets the spine and the edge.
+    val cardShape = when {
+        retro && inCase -> RectangleShape
+        retro -> RetroCardShape
+        else -> shape
+    }
     Surface(
         // Retro: the moving corner brackets around the selected cover are the focus animation.
         modifier = modifier
             .fillMaxWidth()
-            .then(if (retro) Modifier.focusBrackets(highlight).hardShadow(cardShape, 6.dp) else Modifier),
+            .then(if (retro && !inCase) Modifier.focusBrackets(highlight).hardShadow(cardShape, 6.dp) else Modifier),
         shape = cardShape,
         color = MaterialTheme.colorScheme.surfaceContainerHigh,
         shadowElevation = if (retro) 0.dp else 4.dp,
@@ -838,6 +866,8 @@ internal fun HintBar(
         // Face buttons bottom left, Select / Start bottom right, like on the device itself.
         Row(horizontalArrangement = Arrangement.spacedBy(18.dp), verticalAlignment = Alignment.CenterVertically) {
             Hint(listOf(if (swapAB) "B" else "A"), "Launch")
+            // Groups: holding the same button opens the game info.
+            if (consoleMenu) Hint(listOf(if (swapAB) "Hold B" else "Hold A"), "Info")
             Hint(listOf("X"), "Edit")
             if (consoleMenu) Hint(listOf("Y"), "Collapse / sort")
         }

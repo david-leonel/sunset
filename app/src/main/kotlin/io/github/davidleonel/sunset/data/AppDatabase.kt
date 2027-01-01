@@ -17,19 +17,22 @@ import androidx.sqlite.execSQL
  *   1  games
  *   3  early development builds. Same tables as version 1 (identical Room identity hash), only numbered 3.
  *   4  collections (collections, collection_entries)
+ *   5  game_details (descriptions and videos from ScreenScraper)
  * Version 2 was never released.
  */
 @Database(
-    entities = [Game::class, GameCollection::class, CollectionEntry::class],
-    version = 4,
+    entities = [Game::class, GameCollection::class, CollectionEntry::class, GameDetails::class],
+    version = 5,
     exportSchema = true,
     autoMigrations = [
         AutoMigration(from = 1, to = 4),
+        AutoMigration(from = 4, to = 5),
     ],
 )
 abstract class AppDatabase : RoomDatabase() {
     abstract fun gameDao(): GameDao
     abstract fun collectionDao(): CollectionDao
+    abstract fun gameDetailsDao(): GameDetailsDao
 
     companion object {
         /** Version 3 has version 1's tables, so it needs the same steps as the 1 -> 4 auto migration. */
