@@ -1,7 +1,6 @@
 package io.github.davidleonel.sunset.data
 
 import android.content.Context
-import android.os.Environment
 import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
@@ -14,8 +13,19 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
+/** Where a game's details come from, named as the player knows it. */
+enum class DetailsSource(val label: String) {
+    SCREENSCRAPER("ScreenScraper"),
+    /** ES-DE's game list on the device (see [EsDe]). */
+    ESDE("ES-DE"),
+}
+
 /** The details of a game, or why there are none right now ([error], in words for the user). */
-data class DetailsResult(val details: GameDetails?, val error: String? = null)
+data class DetailsResult(
+    val details: GameDetails?,
+    val error: String? = null,
+    val source: DetailsSource = DetailsSource.SCREENSCRAPER,
+)
 
 /** What is saved from ScreenScraper: [games] with a description, and [videoBytes] of videos. */
 data class SavedDetails(val games: Int, val videoBytes: Long)
@@ -183,11 +193,12 @@ class GameDetailsRepository(
     }
 
     /**
-     * [game]'s manual, a PDF: one the user has (next to the game, in a "manuals" folder beside it,
-     * or in ES-DE's downloaded media), else ScreenScraper's, downloaded now.
+     * [game]'s manual, a PDF: one the user has (next to the game, or in a "manuals" folder beside
+     * it), else [esDeManual] (found by [EsDe]), else ScreenScraper's, downloaded now.
      */
-    suspend fun manual(game: Game): File? {
+    suspend fun manual(game: Game, esDeManual: File? = null): File? {
         localManual(game)?.let { return it }
+        esDeManual?.let { return it }
         val url = dao.get(game.id)?.takeIf { it.found }?.manualUrl ?: return null
         val target = File(manualFolder, "${game.id}.pdf")
         if (target.isFile && target.length() > 0) {
@@ -232,7 +243,6 @@ class GameDetailsRepository(
         listOf(
             File(folder, "$name.pdf"),
             File(folder, "manuals/$name.pdf"),
-            File(Environment.getExternalStorageDirectory(), "ES-DE/downloaded_media/${folder.name}/manuals/$name.pdf"),
         ).firstOrNull { it.isFile && it.length() > 0 }
     }
 

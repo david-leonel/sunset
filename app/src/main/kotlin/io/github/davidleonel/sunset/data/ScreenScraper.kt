@@ -247,6 +247,7 @@ class ScreenScraperClient(private val user: String?, private val password: Strin
             "gc" to 13, "wii" to 16, "switch" to 225, "psx" to 57, "ps2" to 58, "psvita" to 62, "psp" to 61,
             "genesis" to 1, "mastersystem" to 2, "gamegear" to 21, "saturn" to 22, "dreamcast" to 23,
             "pcengine" to 31, "neogeo" to 142, "arcade" to 75, "xbox" to 32, "xbox360" to 33, "atari2600" to 26,
+            "n3ds" to 17, "wiiu" to 18, "ps3" to 59, "windows" to 138,
             // Peanuts Native builds Switch games. Banana Native (Switch 2) and Recompa's ports are
             // searched by name without a system.
             PeanutsNative.PLATFORM_ID to 225,

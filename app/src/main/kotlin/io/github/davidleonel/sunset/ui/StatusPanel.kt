@@ -62,6 +62,7 @@ import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.repeatOnLifecycle
 import io.github.davidleonel.sunset.data.PanelNotification
@@ -82,16 +83,26 @@ import kotlinx.coroutines.withContext
 /**
  * Hides Android's status bar while this is on screen, and brings it back when it leaves. A swipe down
  * from the top edge still shows it for a moment (and a second swipe opens the notification shade).
+ * It is hidden again each time Sunset comes back to the front, in case another app or Android's own
+ * panels left it showing.
  */
 @Composable
 fun HideStatusBar() {
     val view = LocalView.current
-    DisposableEffect(view) {
+    val lifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
+    DisposableEffect(view, lifecycle) {
         val window = view.context.findActivity()?.window ?: return@DisposableEffect onDispose { }
         val controller = WindowCompat.getInsetsController(window, view)
         controller.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
         controller.hide(WindowInsetsCompat.Type.statusBars())
-        onDispose { controller.show(WindowInsetsCompat.Type.statusBars()) }
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) controller.hide(WindowInsetsCompat.Type.statusBars())
+        }
+        lifecycle.addObserver(observer)
+        onDispose {
+            lifecycle.removeObserver(observer)
+            controller.show(WindowInsetsCompat.Type.statusBars())
+        }
     }
 }
 

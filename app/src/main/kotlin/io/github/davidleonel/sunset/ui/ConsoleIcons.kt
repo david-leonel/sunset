@@ -254,6 +254,57 @@ object ConsoleIcons {
         "################",
         "################",
     )
+    /** The 3DS: the DS's clamshell with a wider top screen and the circle pad. */
+    private val N3DS = PixelArt(
+        ".############.",
+        "#.##########.#",
+        "#.#........#.#",
+        "#.#........#.#",
+        "#.##########.#",
+        ".############.",
+        "..............",
+        ".############.",
+        "#.#.######...#",
+        "###.#....#.#.#",
+        "#...######...#",
+        ".############.",
+    )
+    /** The Wii U's GamePad: a screen between two sticks, the D-pad and the buttons. */
+    private val WII_U = PixelArt(
+        "..############..",
+        ".#............#.",
+        "#.##.######.##.#",
+        "#.##.#....#.##.#",
+        "#....#....#....#",
+        "#.#..#....#..#.#",
+        "###..#....#.#.##",
+        "#.#..######..#.#",
+        ".#............#.",
+        "..############..",
+    )
+    /** The first PS3: the rounded top and the disc slot. */
+    private val PS3 = PixelArt(
+        "..############..",
+        ".#............#.",
+        "#..............#",
+        "#.############.#",
+        "#..............#",
+        "################",
+        "#.#..........#.#",
+        "################",
+    )
+    /** Windows: the four panes of its logo. */
+    private val WINDOWS = PixelArt(
+        "#####.#####",
+        "#...#.#...#",
+        "#...#.#...#",
+        "#####.#####",
+        "...........",
+        "#####.#####",
+        "#...#.#...#",
+        "#...#.#...#",
+        "#####.#####",
+    )
     /** Recomps: a chip, for games built into native code. */
     private val CHIP = PixelArt(
         ".#.#.#.#.",
@@ -287,11 +338,14 @@ object ConsoleIcons {
         "gb", "gbc" -> GAME_BOY
         "gba" -> GBA
         "nds" -> DS
+        "n3ds" -> N3DS
         "gc" -> GAMECUBE
         "wii" -> WII
+        "wiiu" -> WII_U
         "switch" -> SWITCH
         "psx" -> PLAYSTATION
         "ps2" -> PS2
+        "ps3" -> PS3
         "psp", "psvita" -> PSP
         "genesis" -> GENESIS
         "mastersystem" -> MASTER_SYSTEM
@@ -304,6 +358,7 @@ object ConsoleIcons {
         "xbox" -> XBOX
         "xbox360" -> XBOX_360
         "atari2600" -> ATARI_2600
+        "windows" -> WINDOWS
         PeanutsNative.PLATFORM_ID, "banananative", Recompa.PLATFORM_ID -> CHIP
         "android" -> ANDROID
         else -> null

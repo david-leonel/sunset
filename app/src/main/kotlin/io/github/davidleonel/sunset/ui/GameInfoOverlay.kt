@@ -9,6 +9,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -51,6 +52,7 @@ import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.github.davidleonel.sunset.data.DetailsResult
@@ -67,12 +69,13 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
 /**
- * Everything Sunset knows about one game, over the games view: its case (or its video), title,
- * platform, description and facts from ScreenScraper, and where it is in the library (file, size,
- * emulator, collections, when it was added and last played). Opened by holding a game (the touch
- * screen or the confirm button).
+ * Everything Sunset knows about one game, over the games view: its case (or its video, on request),
+ * title, platform, description and facts from ES-DE or ScreenScraper, and where it is in the library
+ * (file, size, emulator, collections, when it was added and last played). Opened by holding a game
+ * (the touch screen or the confirm button).
  *
- * The D-pad is handled by the caller: A plays, X edits, Y favorites, up / down scroll [scroll], B closes.
+ * The D-pad is handled by the caller: A plays, X edits, Y favorites, up / down scroll [scroll],
+ * left / right turn the case, R1 shows the video, L1 changes tabs, B closes.
  */
 @Composable
 fun GameInfoOverlay(
@@ -84,7 +87,7 @@ fun GameInfoOverlay(
     details: DetailsActions?,
     /** RetroAchievements, or null where there is no Achievements tab (not signed in, or no such console). */
     achievements: AchievementsActions?,
-    /** The tab showing: 0 About, 1 Achievements (L1 / R1, or a tap on its name). */
+    /** The tab showing: 0 About, 1 Achievements (L1, or a tap on its name). */
     tab: Int,
     onTab: (Int) -> Unit,
     /** Manuals and the box's pictures. */
@@ -92,6 +95,14 @@ fun GameInfoOverlay(
     /** The case is turned around to show its back (left / right, or a tap on it). */
     turned: Boolean,
     onTurn: () -> Unit,
+    /**
+     * The video plays in place of the case (R1, the Video button, or a swipe to the right; R1, a tap
+     * on it or a swipe to the left brings the case back). Only once there is a video, see [onHasVideo].
+     */
+    videoShown: Boolean,
+    onShowVideo: (Boolean) -> Unit,
+    /** Tells whether the game has a video to play, once that is known. */
+    onHasVideo: (Boolean) -> Unit,
     /** Opens the manual (Select, or a tap on its button); [manualLoading] while it downloads. */
     onManual: () -> Unit,
     manualLoading: Boolean,
@@ -105,18 +116,21 @@ fun GameInfoOverlay(
     val retro = LocalRetro.current
     val context = LocalContext.current
 
-    // ScreenScraper's details and video: saved ones come straight away, others are looked up now.
+    // The details and the video (ES-DE's or ScreenScraper's): saved ones come straight away, others
+    // are looked up now. The video is fetched now too, but only plays when asked for.
     var result by remember(game.id) { mutableStateOf<DetailsResult?>(null) }
     var video by remember(game.id) { mutableStateOf<File?>(null) }
     LaunchedEffect(game.id, details) {
         val actions = details ?: return@LaunchedEffect
-        val found = actions.details(game).also { result = it }.details?.takeIf { it.found } ?: return@LaunchedEffect
+        val found = actions.details(game).also { result = it }.details?.takeIf { it.found }
         video = actions.video(game, found)
     }
-    // The back of the box from ScreenScraper, and its disc (for the launch), once the details are in.
+    LaunchedEffect(video) { onHasVideo(video != null) }
+    // The back of the box (ES-DE's, or ScreenScraper's once the details are in), and its disc for the launch.
     var backPhoto by remember(game.id) { mutableStateOf<File?>(null) }
     LaunchedEffect(game.id, result) {
-        val found = result?.details?.takeIf { it.found } ?: return@LaunchedEffect
+        val current = result ?: return@LaunchedEffect
+        val found = current.details?.takeIf { it.found }
         val actions = details ?: return@LaunchedEffect
         backPhoto = actions.media(game, found, GameMedia.BACK)
         // Only downloaded here; the launch animation finds it later.
@@ -193,15 +207,41 @@ fun GameInfoOverlay(
             .pointerInput(Unit) { detectTapGestures { } }
         val body: @Composable () -> Unit = {
             Row(Modifier.fillMaxSize().padding(16.dp)) {
-                // The game itself: its video in the TV, or its case, which left / right turn around.
+                // The game itself: its case, which left / right turn around, or its video in the TV.
                 Column(Modifier.weight(0.42f).fillMaxHeight(), horizontalAlignment = Alignment.CenterHorizontally) {
-                    BoxWithConstraints(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
-                        val shown = video.takeIf { !turned && turn < 1f }
+                    val swipe = with(LocalDensity.current) { SWIPE_DISTANCE.toPx() }
+                    val hasVideo = video != null
+                    BoxWithConstraints(
+                        Modifier
+                            .weight(1f)
+                            .fillMaxWidth()
+                            // A swipe to the right puts the video in the case's place, to the left takes it away.
+                            .pointerInput(hasVideo) {
+                                var dragged = 0f
+                                detectHorizontalDragGestures(
+                                    onDragStart = { dragged = 0f },
+                                    onDragEnd = {
+                                        when {
+                                            dragged > swipe && hasVideo -> onShowVideo(true)
+                                            dragged < -swipe -> onShowVideo(false)
+                                        }
+                                    },
+                                ) { _, amount -> dragged += amount }
+                            },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        val shown = video.takeIf { videoShown }
+                        val backToCase = Modifier.clickable { onShowVideo(false) }
                         when {
-                            shown != null && retro -> RetroTv(shown, Modifier.fillMaxWidth())
+                            shown != null && retro -> RetroTv(shown, Modifier.fillMaxWidth().then(backToCase))
                             shown != null -> GameVideo(
                                 shown,
-                                Modifier.fillMaxWidth().aspectRatio(4f / 3f).clip(RoundedCornerShape(16.dp)).background(Color.Black),
+                                Modifier
+                                    .fillMaxWidth()
+                                    .aspectRatio(4f / 3f)
+                                    .clip(RoundedCornerShape(16.dp))
+                                    .background(Color.Black)
+                                    .then(backToCase),
                             )
                             else -> {
                                 val coverHeight = minOf(maxHeight, maxWidth * 1.3f)
@@ -239,8 +279,20 @@ fun GameInfoOverlay(
                             }
                         }
                     }
-                    Box(Modifier.padding(top = 8.dp).clip(RoundedCornerShape(8.dp)).clickable(onClick = onTurn).padding(4.dp)) {
-                        Hint(listOf("Left", "Right"), if (turned) "Front of the box" else "Back of the box")
+                    // Below the case: turn it, and swap it for the video (once there is one).
+                    Row(
+                        Modifier.padding(top = 8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Box(Modifier.clip(RoundedCornerShape(8.dp)).clickable(onClick = onTurn).padding(4.dp)) {
+                            Hint(listOf("Left", "Right"), if (turned && !videoShown) "Front of the box" else "Back of the box")
+                        }
+                        if (hasVideo) {
+                            Box(Modifier.clip(RoundedCornerShape(8.dp)).clickable { onShowVideo(!videoShown) }.padding(4.dp)) {
+                                Hint(listOf("R1"), if (videoShown) "Box" else "Video")
+                            }
+                        }
                     }
                 }
                 Spacer(Modifier.width(24.dp))
@@ -304,10 +356,11 @@ fun GameInfoOverlay(
                             val description = found?.description
                             val note = when {
                                 description != null -> null
-                                details == null -> "Sign in to ScreenScraper in Settings for the description and a video."
+                                details == null -> "Sign in to ScreenScraper in Settings, or scrape the game in ES-DE, for the description and a video."
                                 result == null -> "Looking this game up..."
                                 result?.error != null -> result?.error
-                                found != null -> "No description on ScreenScraper yet."
+                                found != null -> result?.source?.let { noDescription(it) }
+                                result?.details == null -> "No description yet."
                                 else -> "ScreenScraper doesn't know this game."
                             }
                             Text(
@@ -349,9 +402,12 @@ fun GameInfoOverlay(
     }
 }
 
+/** How far a swipe over the case has to go to show or hide the video. */
+private val SWIPE_DISTANCE = 48.dp
+
 /**
- * The tab names with L1 / R1 beside them: the selected one in a marigold tag (Retro) or a filled
- * pill (Modern). Each can be tapped.
+ * The tab names after L1, which switches between them (R1 is the video's): the selected one in a
+ * marigold tag (Retro) or a filled pill (Modern). Each can be tapped.
  */
 @Composable
 private fun InfoTabs(names: List<String>, selected: Int, onSelect: (Int) -> Unit, modifier: Modifier = Modifier) {
@@ -386,7 +442,6 @@ private fun InfoTabs(names: List<String>, selected: Int, onSelect: (Int) -> Unit
                 )
             }
         }
-        Hint(listOf("R1"), null)
     }
 }
 

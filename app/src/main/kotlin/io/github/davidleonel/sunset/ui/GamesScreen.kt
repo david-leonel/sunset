@@ -689,7 +689,7 @@ fun GamesScreen(
             onRemoveFromOpenCollection = { openCollection?.let { onRemoveFromCollection(game, it) } },
             onSetInCollection = { id, inCollection -> onSetInCollection(game, id, inCollection) },
             onCreateCollection = { onCreateCollection(it, game) },
-            emulatorOptions = if (game.kind == GameKind.ROM) Platforms.byId(game.platformId)?.let { Emulators.candidates(it) } else null,
+            emulatorOptions = if (game.kind == GameKind.ROM) Platforms.byId(game.platformId)?.let { Emulators.candidates(it, game) } else null,
             emulatorId = game.emulatorId,
             installedEmulators = installedEmulators,
             onSetEmulator = { onSetGameEmulator(game, it) },

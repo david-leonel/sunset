@@ -97,10 +97,13 @@ fun SunsetRoot(vm: MainViewModel = viewModel()) {
         if (raUser != null) AchievementsActions(load = vm::gameAchievements, supports = vm::supportsAchievements) else null
     }
 
-    // Descriptions and videos, once this build can use ScreenScraper and the user has signed in. The
-    // Retro theme shows them as you browse; both themes show them in the game info.
-    val detailsActions = remember(screenScraperUser) {
-        if (vm.screenScraperAvailable && screenScraperUser != null) {
+    // Descriptions and videos, from ES-DE's data on the device, or from ScreenScraper once this build
+    // can use it and the user has signed in. The Retro theme shows them as you browse; both themes
+    // show them in the game info.
+    val esDe by vm.esDe.collectAsStateWithLifecycle()
+    val hasEsDe = esDe.folder != null
+    val detailsActions = remember(screenScraperUser, hasEsDe) {
+        if (hasEsDe || (vm.screenScraperAvailable && screenScraperUser != null)) {
             DetailsActions(details = vm::gameDetails, video = vm::gameVideo, media = vm::gameMedia)
         } else {
             null
@@ -155,6 +158,10 @@ fun SunsetRoot(vm: MainViewModel = viewModel()) {
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { vm.onResume() }
     LaunchedEffect(Unit) { vm.messages.collect { snackbar.showSnackbar(it) } }
 
+    // The Groups menu style replaces Android's status bar with its status button, so the bar stays
+    // hidden on every screen (Settings, the Apps page, the setup) instead of coming back with them.
+    if (menuStyle == MenuStyle.GROUPS) HideStatusBar()
+
     // Home, while Sunset is the home app: back to the games view. The games screens close their
     // own overlays on the same count. The setup isn't left this way (it shows until it is done).
     val homePresses by vm.homePresses.collectAsStateWithLifecycle()
@@ -177,6 +184,9 @@ fun SunsetRoot(vm: MainViewModel = viewModel()) {
         }
     }
     val pickFolder: () -> Unit = { folderPicker.launch(null) }
+    val esDePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
+        if (uri != null) vm.onEsDeFolderPicked(uri)
+    }
 
     val backupWriter = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/zip")) { uri ->
         if (uri != null) vm.exportBackup(uri)
@@ -445,6 +455,10 @@ fun SunsetRoot(vm: MainViewModel = viewModel()) {
                         savedDetails = savedDetails,
                         onRefreshSavedDetails = vm::refreshSavedDetails,
                         onClearSavedDetails = vm::clearSavedDetails,
+                        esDe = esDe,
+                        onEsDeAutomatic = { vm.setEsDeFolder(automatic = true) },
+                        onEsDeOff = { vm.setEsDeFolder(automatic = false) },
+                        onPickEsDeFolder = { esDePicker.launch(null) },
                         sounds = sounds,
                         onSounds = vm::setSounds,
                         soundVolume = soundVolume,

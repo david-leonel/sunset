@@ -76,6 +76,19 @@
             </intent-filter>
         </activity>
 
+        <!-- Hands single game files to the emulators that want a content:// URI from the frontend
+             (Eden, Panda3DS). Not exported: an emulator can only read the one file it was started
+             with, for as long as Android keeps the grant. -->
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.games"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/game_files" />
+        </provider>
+
         <!-- Lists the notifications in the status panel. Does nothing until the user turns on
              notification access for Sunset in Android's settings. -->
         <service

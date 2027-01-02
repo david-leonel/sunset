@@ -19,6 +19,7 @@ flowchart LR
         DB --> VIEW["Games view<br/>carousel, tiles or groups"]
         VIEW -->|"press A"| PICK["Pick an<br/>emulator"]
     end
+    ESDE["ES-DE's game lists<br/>and media (optional)"] -.->|"covers, descriptions,<br/>videos, manuals"| DB
     SGDB["SteamGridDB<br/>(optional)"] -.->|"covers"| DB
     PICK --> EMULATORS["Emulator app<br/>RetroArch, DuckStation, ..."]
 ```
@@ -65,20 +66,34 @@ you go, and `Settings > Run setup again` brings it back.
   "Pixel sunset" (the Waves style: a striped sun setting over the sea, its rays turning slowly while its
   reflection sways and glints come and go on the water) and a pixelated "Game artwork". They redraw 15 times a
   second. Once the case has landed, its disc slides out of its side and spins (a cartridge or game card rises out
-  of the top instead), drawn in big pixels with the cover art as its label, or ScreenScraper's picture of the real
-  one. In the game info, left and right turn the case around to show the back of the box. Each console has a
+  of the top instead), drawn in big pixels with the cover art as its label, or ES-DE's or ScreenScraper's picture
+  of the real one. In the game info, left and right turn the case around to show the back of the box. Each console has a
   small pixel icon in its heading and in the bottom info bar.
 
 `Settings > Animations` stops the motion that runs while nothing happens (the moving background and, in Retro, the
 swaying case) to save battery. While a game runs, Sunset draws nothing and its timers stop.
 
-## Descriptions and videos (ScreenScraper)
+## Descriptions and videos (ES-DE, ScreenScraper)
 
-In the Retro theme's Groups menu style, a game that stays in focus for a moment gets its description, its year,
-genre and player count (in the box at the bottom, typed out) and a short gameplay video, played without sound in a
-pixel-art TV in front of its case. They come from [ScreenScraper](https://www.screenscraper.fr), like in ES-DE and
-RetroHrai, and are fetched on demand: the first time you stay on a game, one lookup and one video download (a few
-MB). Both are kept, videos up to 1 GB (the ones played longest ago are deleted first). Games are found by their
+Hold a game to open its game info: its description and facts, and its case. Once the game has a video, a "R1
+Video" button shows under the case: R1 (or a tap on it, or a swipe to the right over the case) puts a short gameplay
+video in the case's place, played without sound in a pixel-art TV (Retro) or a rounded frame (Modern). R1 again, a
+tap on the TV or a swipe to the left brings the case back, and left and right turn it to show the back of the box. In the Retro theme's Groups menu style, a game that stays in focus for a
+moment also shows its year, genre and player count after its title in the bottom info bar.
+
+**ES-DE.** If you use [ES-DE](https://es-de.org) and scraped your games there, Sunset reads what ES-DE downloaded,
+where it is, without copying it and without an account: `ES-DE/gamelists/<system>/gamelist.xml` for each game's
+description, release year, developer, publisher, genre and players, and `ES-DE/downloaded_media/<system>/` for
+its cover, back cover, physical media (the disc or cartridge), fan art or screenshot (the "Game artwork"
+background), video and manual. `<system>` is the game's system folder (`psx`), and the files are named after the
+game's path inside it, as ES-DE names them (`Multidisc/Game.m3u` has `covers/Multidisc/Game.png`). Sunset looks in
+the `ES-DE` folder on internal storage; `Settings > Descriptions and videos > ES-DE's game data` picks another
+folder or turns this off. ES-DE's data comes first: a game it has details for isn't looked up on ScreenScraper, and
+its cover only goes to games without one (a cover you removed doesn't come back).
+
+**ScreenScraper.** The rest come from [ScreenScraper](https://www.screenscraper.fr), like in ES-DE and RetroHrai,
+and are fetched on demand: one lookup the first time you stay on a game, and one video download (a few MB) the
+first time you open its game info. Both are kept, videos up to 1 GB (the ones played longest ago are deleted first). Games are found by their
 file's checksums and size, or by name for large disc images and for recomps. A game without a cover also gets
 ScreenScraper's box art. ScreenScraper's scans of the back of the box and of the disc or cartridge are used for the
 turning case and the launch, and its manuals (PDF) open from the game info. Without them, Sunset prints a back of
@@ -88,11 +103,11 @@ its own (the title, a picture, the description, a barcode) and draws the disc.
 
 In the game info, Select (or the Manual button) opens the game's manual over the whole screen: left and right turn
 the pages, A zooms to the page's width (then up and down scroll), B closes. Sunset looks for a PDF you have first,
-then ScreenScraper's:
+then ES-DE's, then ScreenScraper's:
 
 - next to the game, with the same name: `ROMs/gba/Metroid Fusion (USA).pdf`
 - in a `manuals` folder beside it: `ROMs/gba/manuals/Metroid Fusion (USA).pdf`
-- in ES-DE's downloaded media: `ES-DE/downloaded_media/gba/manuals/Metroid Fusion (USA).pdf`
+- in ES-DE's downloaded media: `ES-DE/downloaded_media/gba/manuals/Metroid Fusion (USA).pdf` (see above)
 
 Downloaded manuals are kept up to 300 MB, the ones opened longest ago deleted first.
 
@@ -102,7 +117,7 @@ Sign in under `Settings > RetroAchievements` with your user name and web API key
 Settings, then Keys). The key stays on the device and isn't in backups; Sunset only reads your progress.
 
 The bottom info bar then shows a trophy and "12/40" for the game in focus, and the game info has an Achievements
-tab (L1 / R1): how many you unlocked (and how many in hardcore), your points, a progress bar, and every achievement
+tab (L1): how many you unlocked (and how many in hardcore), your points, a progress bar, and every achievement
 with its badge, what it asks, its points and when you earned it.
 
 Games are found the way RetroAchievements' emulators find them: by a hash of the file (less a copier header for
@@ -137,7 +152,8 @@ screenscraper.devid=...
 screenscraper.devpassword=...
 ```
 
-(or set `SCREENSCRAPER_DEVID` and `SCREENSCRAPER_DEVPASSWORD`). Without them, descriptions and videos are off.
+(or set `SCREENSCRAPER_DEVID` and `SCREENSCRAPER_DEVPASSWORD`). Without them, only ES-DE's descriptions and videos
+show.
 For testing, debug builds accept `screenscraper.apibase=http://localhost:8080/api2/` to use a stand-in server
 through `adb reverse`; release builds always use ScreenScraper.
 
@@ -145,19 +161,41 @@ The Retro fonts are [Pixelify Sans](https://github.com/eifetx/Pixelify-Sans) and
 [Press Start 2P](https://fonts.google.com/specimen/Press+Start+2P), both under the SIL Open Font License 1.1. They are
 bundled in `app/src/main/res/font`, with their licenses in `app/src/main/assets/licenses`.
 
+The arcade names (`app/src/main/assets/arcade-names.tsv`) are made from ES-DE's `resources/MAME/mamenames.xml`, under
+the MIT license (`app/src/main/assets/licenses/ES-DE-MIT.txt`), by `node tools/make-arcade-names.js mamenames.xml`.
+
 To use Sunset as your home screen: Android `Settings > Apps > Default apps > Home app`, then choose Sunset.
 
 ## ROM folder layout
 
 One subfolder per system inside the folder you pick, named as in ES-DE:
-`psx`, `ps2`, `psp`, `psvita`, `gc`, `wii`, `switch`, `nds`, `n64`, `snes`, `nes`, `gb`, `gbc`, `gba`, `genesis`,
-`mastersystem`, `gamegear`, `saturn`, `dreamcast`, `pcengine`, `neogeo`, `arcade`, `xbox`, `xbox360`, `atari2600`.
-Alternative folder names are listed in
-[data/Platforms.kt](app/src/main/kotlin/io/github/davidleonel/sunset/data/Platforms.kt).
+`psx`, `ps2`, `ps3`, `psp`, `psvita`, `gc`, `wii`, `wiiu`, `switch`, `nds`, `n3ds`, `n64`, `snes`, `nes`, `gb`,
+`gbc`, `gba`, `genesis`, `mastersystem`, `gamegear`, `saturn`, `dreamcast`, `pcengine`, `neogeo`, `arcade`, `xbox`,
+`xbox360`, `atari2600`, `windows` (or `steam`). Alternative folder names are listed in
+[data/Platforms.kt](app/src/main/kotlin/io/github/davidleonel/sunset/data/Platforms.kt). Games can be up to three
+folders down.
 
 You can add several ROM folders, for example one on internal storage and one on the SD card.
 
-PS Vita games are small `.psvita` text files whose first line is the title id (for example `PCSE00120`), as in ES-DE.
+A game made of several files is listed once:
+
+- an `.m3u` playlist stands for the discs it lists (one file name per line, next to it or in a subfolder), which
+  aren't listed themselves;
+- without a playlist, only the first of `Game (Disc 1)`, `Game (Disc 2)`... is listed (also `Disk`, `CD`, letters
+  and `(Disc 1 of 3)`), and you change discs in the emulator;
+- the track files a `.cue` or `.gdi` sheet points to aren't listed.
+
+Some systems have files of their own, as in ES-DE:
+
+- PS Vita games are small `.psvita` text files whose first line is the title id (for example `PCSE00120`).
+- A PS3 game is a folder named `<game>.ps3` (the game's files, `PS3_GAME` and the rest, inside), an `.iso`, or a
+  `<game>.ps3` text file with the id of a game installed in the emulator (`BLUS30443`).
+- Windows games are the `.desktop` shortcuts Winlator (and WinNative) export for frontends, or a `.steam` file
+  holding the game's Steam app id (`274190`) for GameNative or GameHub Lite. GameNative also takes `.epic`, `.gog`
+  and `.amazon` files, and `.pcgame` for its custom games.
+
+Arcade and Neo Geo games, named by their MAME short name (`sf2.zip`), get the game's full name ("Street Fighter II:
+The World Warrior") from a list made from ES-DE's MAME names. A name you edited stays.
 
 ## Recomps (Peanuts Native, Banana Native, Recompa)
 
@@ -191,7 +229,7 @@ the Apps page, and so do ports you installed some other way. To fetch this, Suns
 | D-pad left / right | Move through the games |
 | A | Launch the selected game. Groups: launches when you let go; hold it for half a second to open the game info instead |
 | X or Y | Edit the selected game (Groups: X edits, Y opens the console's menu to collapse it or change its sort order) |
-| L1 / R1 | Previous / next platform (Groups: Favorites and collections; in the game info, its tabs) |
+| L1 / R1 | Previous / next platform (Groups: Favorites and collections; in the game info, L1 changes tabs and R1 shows the video) |
 | L2 / R2 | Previous / next letter (A-Z order), otherwise ten games back / ahead |
 | D-pad down / up | Tiles view: move to the dock and back. Groups: move between consoles; up from the first one reaches the view menu, A opens it, and down from the last one reaches the status button. A on a collapsed console opens it again. In the Android view the D-pad moves through the apps as on the Apps page; up from the top row reaches the view menu and down from the bottom row the status button |
 | D-pad left / right on the top bar | Groups: move between the view menu, Search and Settings |
@@ -201,11 +239,12 @@ the Apps page, and so do ports you installed some other way. To fetch this, Suns
 | Touch | Tap the selected game to launch it, long-press to edit (Groups: long-press opens the game info) |
 
 **Game info (Groups):** hold A on a game, or long-press it, to see everything about it over the games view: its
-case (or its video), platform, ScreenScraper's description and facts (with an account), and its place in the library:
-the emulator it plays with, when it was last played and added, its play time, its file, size and folder, and its
-collections. In there, A plays, X edits, Y favorites, up / down scroll, left / right turn the case to its back,
-L1 / R1 switch to the Achievements tab (when signed in to RetroAchievements), Select opens the manual and B closes.
-The buttons can be tapped too.
+case, platform, description and facts (ES-DE's or ScreenScraper's), and its place in the library: the emulator it
+plays with, when it was last played and added, its play time, its file, size and folder, and its collections. In
+there, A plays, X edits, Y favorites, up / down scroll, left / right turn the case to its back, R1 swaps the case for
+the game's video in the TV and back (or swipe right over the case, left to bring it back), L1 switches to the
+Achievements tab (when signed in to RetroAchievements), Select opens the manual and B closes. The buttons can be
+tapped too.
 
 **Search (Groups):** the magnifier left of Settings (or up to the top bar, right, A) drops down a search over every
 game on every console and every app, from any view. Matching ignores case, accents and punctuation, and every word
@@ -214,8 +253,8 @@ first. With nothing typed it lists the games you played last. Down (or the keybo
 results; A plays, X goes to the game (switching to its view and console), up from the first result goes back to the
 field and B closes. On the touch screen, tap a result to play it or long-press it to go to it.
 
-**Status (Groups):** the Groups screen hides Android's status bar (swipe down from the top to see it for a moment;
-Settings still shows it). The bottom info bar, which shows the console and the game in focus (or the app, in the
+**Status (Groups):** the Groups menu style hides Android's status bar on every screen, Settings and the setup
+included (swipe down from the top to see it for a moment). The bottom info bar, which shows the console and the game in focus (or the app, in the
 Android view), has a battery button at the right instead: it shows a bolt while charging and turns red at 15%. Tap
 it, or go down past the last console and press A, to open the status panel: the time and date, then a line each
 for battery, volume, brightness, Wi-Fi, mobile signal, Bluetooth, airplane mode, Do not disturb, VPN (while it is
@@ -239,7 +278,8 @@ If A and B are the wrong way round: `Settings > Swap A and B buttons`.
    **Find artwork online** to pick a cover, or **Choose image from device**. Covers you pick yourself are kept.
 
 Covers are stored in the app's private storage, so they work offline. With the "Game artwork" background, wide hero
-images are fetched as well.
+images are fetched as well. ES-DE's covers and fan art (see Descriptions and videos) go first and are read from
+ES-DE's folder; SteamGridDB is only asked for games still without one.
 
 ## Collections
 
@@ -274,3 +314,14 @@ Which emulators Sunset knows, and how it starts each one, is defined in
 and file extensions are in [data/Platforms.kt](app/src/main/kotlin/io/github/davidleonel/sunset/data/Platforms.kt).
 `Settings > Emulators` shows which ones are installed and lets you pick one per system; editing a game lets you pick
 one for that game.
+
+The launches follow the ones ES-DE uses on Android, which its team tests on devices. Most emulators are handed the
+game as a `content://` link instead of a path, so they don't need access to all files: either through the ROM folder
+you picked in Settings (the folder's permission is passed on for that one file), or served by Sunset itself for the
+emulators that ask for that (Eden, Panda3DS). If a folder was added before Sunset had its permission, add it again.
+Where a system has emulators for different files (Windows: Winlator for `.desktop`, GameNative for `.steam`), each
+game goes to one that can start it.
+
+Systems: Nintendo 3DS (Azahar, Lime3DS, AzaharPlus, Citra, Mandarine, Panda3DS, RetroArch), Wii U (Cemu), PS3
+(aPS3e, ARMSX3, EmuCoreC), Windows (Winlator and its forks, WinNative, GameNative, GameHub Lite) besides the older
+ones.

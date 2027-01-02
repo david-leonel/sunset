@@ -36,7 +36,9 @@ ROMs/                                   <- the folder you picked
 ```
 
 The scanner (`data/RomScanner.kt`) only enters folders named after a known system (`gba`, `psx`, `ps2`, `gc`, ...).
-Inside them it skips hidden files (names starting with a dot) and files whose extension doesn't belong to that system:
+Inside them it skips hidden files (names starting with a dot) and files whose extension doesn't belong to that system.
+A folder can be a game too: on PS3, a folder named `<game>.ps3` is listed as one game and not looked into. Then the
+files that are part of another game are left out:
 
 ```mermaid
 flowchart LR
@@ -47,8 +49,16 @@ flowchart LR
     D -->|yes| X2["Skipped"]
     D -->|no| E{"Allowed<br/>extension?"}
     E -->|no| X3["Skipped"]
-    E -->|yes| G["Game: system from the folder,<br/>title from the file name"]
+    E -->|yes| F{"Part of another<br/>game?"}
+    F -->|"listed by an .m3u, a track<br/>of a .cue or .gdi, or a<br/>disc after the first"| X4["Skipped"]
+    F -->|no| G["Game: system from the folder,<br/>title from the file name"]
 ```
+
+- An `.m3u` playlist stands for the discs it lists; they aren't listed themselves.
+- The tracks a `.cue` or `.gdi` sheet points to aren't listed. Sheets are only read in folders that also hold other
+  game files, since a folder of `.cue` files with `.bin` tracks has nothing to hide.
+- Without a playlist, `Game (Disc 1)`, `Game (Disc 2)`... (also `Disk`, `CD`, letters, `(Disc 1 of 3)`) are listed
+  once, as the first disc, so the game keeps that file's path and everything saved with it.
 
 Folder names are matched ignoring upper and lower case, and most systems accept several names. The full list is in
 `data/Platforms.kt`. Some examples:
@@ -57,9 +67,12 @@ Folder names are matched ignoring upper and lower case, and most systems accept 
 |---|---|---|
 | Game Boy Advance | `gba` | `gba zip 7z` |
 | PlayStation | `psx ps1 psone playstation` | `cue chd iso pbp m3u` |
-| PlayStation 2 | `ps2` | `iso chd cso gz` |
-| Nintendo GameCube | `gc gamecube` | `iso gcm rvz ciso gcz wia tgc` |
+| PlayStation 2 | `ps2` | `iso chd cso gz m3u` |
+| PlayStation 3 | `ps3` | `iso ps3` (and `.ps3` folders) |
+| Nintendo GameCube | `gc gamecube` | `iso gcm rvz ciso gcz wia tgc m3u` |
 | Nintendo Switch | `switch nsw` | `nsp xci nro` |
+| Nintendo 3DS | `n3ds 3ds` | `3ds 3dsx app axf cci cxi elf z3dsx zcci zcxi zip 7z` |
+| Windows | `windows steam` | `desktop steam epic gog amazon pcgame` |
 
 ### Titles
 
@@ -72,8 +85,15 @@ spaces, and an article at the end moves to the front.
 | `Legend of Zelda, The (USA).sfc` | The Legend of Zelda |
 | `Super_Mario_Bros_[!].nes` | Super Mario Bros |
 | `Final Fantasy VII (USA) (Disc 1).cue` | Final Fantasy VII |
+| `arcade/sf2.zip` | Street Fighter II: The World Warrior |
 
-You can rename any game later from its edit menu (X or long-press). Your title is kept on every future scan.
+Arcade and Neo Geo files are named after MAME's short names, so their title is the game's full name from
+`assets/arcade-names.tsv` (made from ES-DE's MAME names), without the version and region in brackets and only the
+first of the names it was sold under. A set the list doesn't know keeps its file name.
+
+You can rename any game later from its edit menu (X or long-press). Your title is kept on every future scan. A title
+nobody edited (still the one made from the file name) follows the scanner when it changes, which is how arcade games
+already in the library got their full names.
 
 ### When a scan runs
 
@@ -224,6 +244,10 @@ flowchart TD
 3. **The system's preference list** in `data/Platforms.kt`: the first one that's installed wins. For PlayStation:
    DuckStation, then RetroArch (64-bit), then RetroArch.
 
+Some emulators only start some of their system's files (`Emulator.accepts`). On Windows, Winlator takes the
+`.desktop` shortcuts and GameNative the `.steam` files, so each step above only counts emulators that can start the
+game's file: a `.steam` game goes to GameNative even when Winlator is chosen for Windows.
+
 More details:
 
 
@@ -232,7 +256,11 @@ More details:
 - **Settings only lets you choose installed emulators.** If you uninstall a chosen one later, launching shows an
   error until you pick another.
 - **How each emulator is started** (which app screen to open and how the game file is handed over) is defined in
-  `data/Emulators.kt`.
+  `data/Emulators.kt`, following ES-DE's commands. Most emulators get a `content://` link to the file: through the
+  ROM folder's permission (`{safuri}`), or from Sunset's own file provider (`{provider}`, for Eden and Panda3DS).
+  Android lets the emulator read that one file; links that travel in extras are added to the intent's clip data so
+  the permission covers them too. A game whose ROM folder has no permission can't be started in those emulators, and
+  Sunset says to add the folder again.
 
 ### What happens when you press A
 
@@ -264,11 +292,10 @@ the details go to `Settings > About > Copy debug info`.
   in the list) is skipped instead of being guessed.
 - **Games are identified by their full path.** If the SD card shows up under a different path, or you rename a folder,
   those games are removed and added again, and their edits, favorites, covers and collections are lost.
-- **Multi-disc games appear more than once**, because `.m3u`, `Disc 1.cue` and `Disc 2.cue` all match and all clean to
-  the same title.
-- **Arcade games keep their short file names**, such as "sf2".
+- **Discs of one game in different formats** (`Disc 1.cue` and `Disc 2.chd`) are still listed apart, since only
+  files with the same extension are taken for one game.
 - **Articles only move when they end the title.** `Legend of Zelda, The - Ocarina of Time` stays as it is.
-- **The launch details for most standalone emulators haven't been tested yet** and differ from ES-DE's (see
+- **The launches follow ES-DE's tested commands, but Sunset itself has only tried a few on a device** (see
   [codebase-analysis.md](codebase-analysis.md), section 5.3).
 
 ---
@@ -278,7 +305,9 @@ the details go to `Settings > About > Copy debug info`.
 | Step | File |
 |---|---|
 | Systems, folder names, extensions, preference lists | `data/Platforms.kt` |
-| Scanning folders and cleaning titles | `data/RomScanner.kt` |
+| Scanning folders, multi-disc games and cleaning titles | `data/RomScanner.kt` |
+| Arcade games' full names | `data/ArcadeNames.kt`, `assets/arcade-names.tsv`, `tools/make-arcade-names.js` |
+| ES-DE's game lists and media | `data/EsDe.kt` |
 | Finding Peanuts Native's games | `data/PeanutsNative.kt` |
 | Finding Recompa's ports among the installed apps | `data/Recompa.kt`, `data/AppSync.kt` |
 | Comparing scans with the database | `data/LibraryRepository.kt` |

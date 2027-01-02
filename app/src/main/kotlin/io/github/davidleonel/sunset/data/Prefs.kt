@@ -148,6 +148,16 @@ class Prefs(context: Context) {
         get() = sp.getBoolean("game_videos", true)
         set(value) = sp.edit().putBoolean("game_videos", value).apply()
 
+    /** ES-DE's folder: null for the usual place (ES-DE on internal storage), [EsDe.OFF] to not use ES-DE. */
+    var esDeFolder: String?
+        get() = sp.getString("esde_folder", null)
+        set(value) = sp.edit().apply { if (value == null) remove("esde_folder") else putString("esde_folder", value) }.apply()
+
+    /** Ids of games whose cover the player removed, so ES-DE's cover isn't put back. */
+    var esDeCoverSkip: Set<String>
+        get() = sp.getStringSet("esde_cover_skip", emptySet())?.toSet() ?: emptySet()
+        set(value) = sp.edit().putStringSet("esde_cover_skip", value).apply()
+
     /** Ids of games the hero image lookup has already tried. */
     var heroTried: Set<String>
         get() = sp.getStringSet("hero_tried", emptySet())?.toSet() ?: emptySet()
@@ -247,7 +257,7 @@ class Prefs(context: Context) {
     private companion object {
         /** Secrets stay on the device: a backup file can end up in a chat or a cloud drive. */
         val KEPT_ON_RESTORE = setOf("steamgriddb_key", "ss_user", "ss_password", "ra_user", "ra_key")
-        val EXCLUDED_FROM_BACKUP = KEPT_ON_RESTORE + setOf("art_tried", "hero_tried")
+        val EXCLUDED_FROM_BACKUP = KEPT_ON_RESTORE + setOf("art_tried", "hero_tried", "esde_cover_skip")
     }
 
     /** The emulator the user explicitly picked for a platform, or null for "automatic". */

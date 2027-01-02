@@ -12,6 +12,7 @@ import android.os.Process
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import io.github.davidleonel.sunset.data.AppInfo
+import io.github.davidleonel.sunset.data.ArcadeNames
 import io.github.davidleonel.sunset.data.AppSync
 import io.github.davidleonel.sunset.data.Recompa
 import io.github.davidleonel.sunset.data.Backup
@@ -24,7 +25,10 @@ import io.github.davidleonel.sunset.data.BackgroundStyle
 import io.github.davidleonel.sunset.data.CollectionEntry
 import io.github.davidleonel.sunset.data.CollectionInfo
 import io.github.davidleonel.sunset.data.DetailsResult
+import io.github.davidleonel.sunset.data.DetailsSource
 import io.github.davidleonel.sunset.data.EmulatorLauncher
+import io.github.davidleonel.sunset.data.EsDe
+import io.github.davidleonel.sunset.data.EsDeState
 import io.github.davidleonel.sunset.data.GameDetails
 import io.github.davidleonel.sunset.data.GameDetailsRepository
 import io.github.davidleonel.sunset.data.GameMedia
@@ -37,6 +41,7 @@ import io.github.davidleonel.sunset.data.Emulators
 import io.github.davidleonel.sunset.data.Game
 import io.github.davidleonel.sunset.data.GameKind
 import io.github.davidleonel.sunset.data.HomeApp
+import io.github.davidleonel.sunset.data.LaunchProblem
 import io.github.davidleonel.sunset.data.LibraryRepository
 import io.github.davidleonel.sunset.data.MAX_DOCK_APPS
 import io.github.davidleonel.sunset.data.MenuStyle
@@ -69,7 +74,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val prefs = app.prefs
     private val dao = app.database.gameDao()
     private val collectionDao = app.database.collectionDao()
-    private val library = LibraryRepository(dao)
+    private val library = LibraryRepository(dao, ArcadeNames(app)::lookup)
     private val recompa = Recompa(app)
     private val appSync = AppSync(app, dao, recompa)
     private val artwork = ArtworkRepository(app, dao, prefs, recompa)
@@ -79,6 +84,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         artwork.applyScreenScraperCover(game, url)
     }
     private val playTracker = PlayTracker(app)
+    private val esde = EsDe(prefs)
     private val raDao = app.database.raGameDao()
     private val achievements = RetroAchievementsRepository(app, raDao, prefs, viewModelScope)
 
@@ -200,6 +206,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _savedDetails = MutableStateFlow(SavedDetails(0, 0L))
     val savedDetails: StateFlow<SavedDetails> = _savedDetails.asStateFlow()
 
+    /** ES-DE's folder and what is in it (see [EsDe]), read again when Sunset comes back. */
+    private val _esDe = MutableStateFlow(EsDeState(folder = null, wanted = null, automatic = prefs.esDeFolder == null))
+    val esDe: StateFlow<EsDeState> = _esDe.asStateFlow()
+
     private val _messages = Channel<String>(Channel.BUFFERED)
     val messages = _messages.receiveAsFlow()
 
@@ -223,6 +233,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     init {
         refreshSystemState()
+        refreshEsDe()
         rescan()
         syncApps()
         scrapeMissing()
@@ -246,6 +257,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun onResume() {
         finishPlaySession()
         refreshSystemState()
+        refreshEsDe()
         syncApps()
         scrapeMissing()
         if (System.currentTimeMillis() - lastScan > 30_000) rescan()
@@ -278,6 +290,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             try {
                 val result = library.syncRoms(roots)
                 lastScan = System.currentTimeMillis()
+                // ES-DE's covers and fan art first, so SteamGridDB is only asked for what is left.
+                fillFromEsDe()
                 if (result.added > 0 || result.removed > 0) {
                     say("Library updated: ${result.added} added, ${result.removed} removed")
                     if (result.added > 0) scrapeMissing()
@@ -343,14 +357,20 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             say("Can't launch ${game.title}")
             return
         }
-        // An emulator picked for this one game wins, as long as it is installed and suits the platform.
-        val gameEmulator = game.emulatorId
-            ?.let { Emulators.byId(it) }
-            ?.takeIf { it.id in _installed.value && it in Emulators.candidates(platform) }
-        val emulator = gameEmulator ?: Emulators.resolve(platform, _choices.value, _installed.value)
+        // An emulator picked for this one game wins, as long as it is installed and suits the game.
+        val emulator = Emulators.forGame(game, platform, _choices.value, _installed.value)
         if (emulator == null) {
-            // A recomp's "platform" is the app that plays it, so name that app.
-            say(if (platform.recomp) "${platform.name} isn't installed" else "No emulator installed for ${platform.name}")
+            val extension = game.path.substringAfterLast('/').substringAfterLast('.', "")
+            say(
+                when {
+                    // A recomp's "platform" is the app that plays it, so name that app.
+                    platform.recomp -> "${platform.name} isn't installed"
+                    // Windows: Winlator is there, but this is a .steam file, say.
+                    Emulators.resolve(platform, _choices.value, _installed.value) != null ->
+                        "None of the installed emulators for ${platform.name} can start .$extension files"
+                    else -> "No emulator installed for ${platform.name}"
+                },
+            )
             return
         }
         // The ROM folder this game lives in (the most specific one if folders are nested).
@@ -358,13 +378,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             .filter { game.path.startsWith(it.path + "/") }
             .maxByOrNull { it.path.length }
         val treeUri = root?.uri?.let { Uri.parse(it) }
-        if (emulator.data?.contains("{safuri}") == true && treeUri == null) {
-            say("Add the ROM folder containing this game again in Settings so ${emulator.name} can open it")
-            return
-        }
         try {
-            app.startActivity(EmulatorLauncher.buildIntent(game, platform, emulator, treeUri))
+            app.startActivity(EmulatorLauncher.buildIntent(app, game, platform, emulator, treeUri))
             startPlaySession(game)
+        } catch (e: LaunchProblem) {
+            DebugLog.add("Launch stopped: ${emulator.name}: ${e.message}")
+            say(e.message.orEmpty())
         } catch (e: ActivityNotFoundException) {
             DebugLog.add("Launch failed: ${emulator.name} not found for ${game.title}")
             say("${emulator.name} isn't installed or can't open this game")
@@ -588,6 +607,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun clearArtwork(game: Game) {
+        // Removed on purpose, so ES-DE's cover doesn't come back on the next scan.
+        prefs.esDeCoverSkip = prefs.esDeCoverSkip + game.id.toString()
         viewModelScope.launch { artwork.clear(game.id) }
     }
 
@@ -619,23 +640,82 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     // ---------------------------------------------------------------- ScreenScraper
 
-    /** The description and facts of [game]: saved ones, or looked up now. */
-    suspend fun gameDetails(game: Game): DetailsResult = details.details(game)
+    /**
+     * The description and facts of [game]: ES-DE's game list has them first, then ScreenScraper
+     * (saved ones, or looked up now).
+     */
+    suspend fun gameDetails(game: Game): DetailsResult =
+        esde.details(game)?.let { DetailsResult(it, source = DetailsSource.ESDE) } ?: details.details(game)
 
-    /** The gameplay video of [game], downloaded now if needed. Null when videos are off or there is none. */
-    suspend fun gameVideo(game: Game, gameDetails: GameDetails): File? =
-        if (_gameVideos.value) details.video(game, gameDetails) else null
+    /**
+     * The gameplay video of [game]: ES-DE's, or ScreenScraper's (from [gameDetails], when it found the
+     * game) downloaded now if needed. Null when videos are off or there is none.
+     */
+    suspend fun gameVideo(game: Game, gameDetails: GameDetails?): File? {
+        if (!_gameVideos.value) return null
+        return esde.video(game) ?: gameDetails?.let { details.video(game, it) }
+    }
 
-    /** [game]'s back cover or disc picture from ScreenScraper, downloaded now if needed. */
-    suspend fun gameMedia(game: Game, gameDetails: GameDetails, media: GameMedia): File? = details.media(game, gameDetails, media)
+    /** [game]'s back cover or disc picture: ES-DE's, or ScreenScraper's downloaded now if needed. */
+    suspend fun gameMedia(game: Game, gameDetails: GameDetails?, media: GameMedia): File? =
+        esde.media(game, media) ?: gameDetails?.let { details.media(game, it, media) }
 
-    /** A picture downloaded before, or null (no waiting, for the launch animation). */
-    fun cachedGameMedia(gameId: Long, media: GameMedia): File? = details.cachedMedia(gameId, media)
+    /** A picture found or downloaded before, or null (no waiting, for the launch animation). */
+    fun cachedGameMedia(gameId: Long, media: GameMedia): File? = esde.cachedMedia(gameId, media) ?: details.cachedMedia(gameId, media)
 
-    /** [game]'s manual (the user's own PDF, or ScreenScraper's downloaded now), or null. */
-    suspend fun gameManual(game: Game): File? = details.manual(game)
+    /** [game]'s manual (the user's own PDF, ES-DE's, or ScreenScraper's downloaded now), or null. */
+    suspend fun gameManual(game: Game): File? = details.manual(game, esde.manual(game))
 
-    suspend fun hasManual(game: Game): Boolean = details.hasManual(game)
+    suspend fun hasManual(game: Game): Boolean = esde.manual(game) != null || details.hasManual(game)
+
+    // ---------------------------------------------------------------- ES-DE
+
+    private fun refreshEsDe() {
+        viewModelScope.launch { _esDe.value = esde.state() }
+    }
+
+    /** Gives games without a cover or background picture ES-DE's. */
+    private suspend fun fillFromEsDe() {
+        try {
+            val set = esde.fillArtwork(dao, prefs.esDeCoverSkip)
+            if (set > 0) DebugLog.add("ES-DE: $set pictures set")
+        } catch (e: Exception) {
+            DebugLog.add("ES-DE pictures: $e")
+        }
+    }
+
+    /** Uses ES-DE in the usual place ([automatic]), or not at all. */
+    fun setEsDeFolder(automatic: Boolean) = changeEsDeFolder(if (automatic) null else EsDe.OFF)
+
+    /** Uses the ES-DE folder the player picked. */
+    fun onEsDeFolderPicked(uri: Uri) {
+        val path = StorageAccess.treeUriToPath(uri)
+        if (path == null) {
+            say("That folder can't be used")
+            return
+        }
+        changeEsDeFolder(path)
+    }
+
+    private fun changeEsDeFolder(folder: String?) {
+        val before = esde.folder()
+        prefs.esDeFolder = folder
+        esde.reset()
+        viewModelScope.launch {
+            // Pictures taken from a folder that isn't used any more go; the new folder's come in.
+            if (before != null && esde.folder()?.path != before.path) esde.forgetArtwork(dao, before)
+            fillFromEsDe()
+            val state = esde.state()
+            _esDe.value = state
+            say(
+                when {
+                    folder == EsDe.OFF -> "ES-DE's game data isn't used"
+                    state.folder == null -> "No ES-DE game lists or media in ${state.wanted}"
+                    else -> "Using ES-DE's data in ${state.folder}"
+                },
+            )
+        }
+    }
 
     /** Saves the ScreenScraper account after checking it. An empty [user] removes it. */
     fun setScreenScraperAccount(user: String, password: String) {
@@ -744,6 +824,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             try {
                 if (retryAll) artwork.forgetAllTried()
+                // This can run before the first scan is done: ES-DE's pictures still go first.
+                fillFromEsDe()
                 val summary = artwork.scrapeMissing(replaceAuto) { done, total ->
                     _artworkStatus.value = "Fetching artwork $done/$total"
                 }

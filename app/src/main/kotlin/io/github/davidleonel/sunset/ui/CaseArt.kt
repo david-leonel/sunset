@@ -68,17 +68,17 @@ enum class MediaShape(
     /** The PSP's UMD, a small disc. */
     UMD(1f, 0.42f, true),
     CART(0.86f, 0.56f, false),
-    /** DS, Switch and Vita game cards, the PC Engine's HuCards. */
+    /** DS, 3DS, Switch and Vita game cards, the PC Engine's HuCards. */
     CARD(0.84f, 0.34f, false),
 }
 
 /** What [platformId]'s games come on, or null (arcade boards, apps, recomps). */
 fun mediaShape(platformId: String?): MediaShape? = when (platformId) {
-    "psx", "ps2", "saturn", "dreamcast", "wii", "xbox", "xbox360" -> MediaShape.DISC
+    "psx", "ps2", "ps3", "saturn", "dreamcast", "wii", "wiiu", "xbox", "xbox360" -> MediaShape.DISC
     "gc" -> MediaShape.MINI_DISC
     "psp" -> MediaShape.UMD
     "nes", "snes", "n64", "gb", "gbc", "gba", "genesis", "mastersystem", "gamegear", "atari2600", "neogeo" -> MediaShape.CART
-    "nds", "switch", "psvita", "pcengine" -> MediaShape.CARD
+    "nds", "n3ds", "switch", "psvita", "pcengine" -> MediaShape.CARD
     else -> null
 }
 
@@ -91,7 +91,7 @@ private fun shellColor(platformId: String?): Color = when (platformId) {
     "gba" -> Color(0xFF5A5A66)
     "genesis", "mastersystem", "gamegear", "neogeo" -> Color(0xFF2E2E32)
     "atari2600" -> Color(0xFF242424)
-    "nds" -> Color(0xFF3C3C44)
+    "nds", "n3ds" -> Color(0xFF3C3C44)
     "switch" -> Color(0xFFD9D9D9)
     "psvita" -> Color(0xFF2A2A30)
     "pcengine" -> Color(0xFFE8E4D8)

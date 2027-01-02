@@ -191,7 +191,7 @@ private fun List<Game>.atPage(page: Int): Game? = if (isEmpty()) null else this[
 private fun pageOfIndex(page: Int, gameCount: Int, index: Int): Int =
     if (loops(gameCount)) page - page.mod(gameCount) + index else index
 
-/** How long a game stays in focus before its description and video are fetched, so scrolling past costs nothing. */
+/** How long a game stays in focus before its details are fetched, so scrolling past costs nothing. */
 private const val DETAILS_DELAY_MS = 700L
 
 /** A game stays in focus this long before its RetroAchievements progress is read. */
@@ -208,9 +208,7 @@ private val NO_CASE_ACTIONS = CaseActions(hasManual = { false }, manual = { null
 private fun playsWith(game: Game, choices: Map<String, String>, installed: Set<String>): String {
     if (game.kind != GameKind.ROM) return "Android app"
     val platform = Platforms.byId(game.platformId) ?: return "Unknown system"
-    val own = game.emulatorId?.let { Emulators.byId(it) }
-        ?.takeIf { it.id in installed && it in Emulators.candidates(platform) }
-    val emulator = own ?: Emulators.resolve(platform, choices, installed)
+    val emulator = Emulators.forGame(game, platform, choices, installed)
     return emulator?.name ?: if (platform.recomp) "${platform.name} (not installed)" else "None installed"
 }
 
@@ -340,10 +338,9 @@ fun GroupsScreen(
     // Coming up to the bar always starts at the view menu.
     LaunchedEffect(barFocus) { if (!barFocus) barItem = BAR_VIEW }
 
-    // Android's status bar is hidden here: the status button at the right of the bottom info bar
-    // shows the same things. [bottomFocus]: the D-pad is on that button (down from the last console
-    // or the last row of apps); [statusOpen]: its panel is showing.
-    HideStatusBar()
+    // Android's status bar is hidden in this menu style (see SunsetRoot): the status button at the
+    // right of the bottom info bar shows the same things. [bottomFocus]: the D-pad is on that button
+    // (down from the last console or the last row of apps); [statusOpen]: its panel is showing.
     var bottomFocus by remember { mutableStateOf(false) }
     var statusOpen by remember { mutableStateOf(false) }
     var statusAnchor by remember { mutableStateOf(MenuAnchor(0, 0, 0)) }
@@ -510,28 +507,21 @@ fun GroupsScreen(
         goToGameId = null
     }
 
-    // ScreenScraper: once the selected game has stayed in focus for a moment, its description types
-    // out in the bottom box and its video starts in a TV over the carousel. Moving on drops both at
-    // once; a lookup that was running still finishes (and is saved) in the background.
+    // ES-DE and ScreenScraper: once the selected game has stayed in focus for a moment, its facts
+    // show after its title in the bottom info bar. Moving on drops them at once; a lookup that was
+    // running still finishes (and is saved) in the background. The description and the video are in
+    // the game info, where the video starts by itself.
     var detailsResult by remember { mutableStateOf<DetailsResult?>(null) }
-    var detailsWaiting by remember { mutableStateOf(false) }
-    var video by remember { mutableStateOf<File?>(null) }
     LaunchedEffect(current?.id, details, retro) {
         detailsResult = null
-        detailsWaiting = false
-        video = null
         val game = current ?: return@LaunchedEffect
-        // The bottom box and the TV are the Retro theme's; Modern only shows details in the game info.
+        // The facts are the Retro theme's; Modern only shows details in the game info.
         val actions = details?.takeIf { retro } ?: return@LaunchedEffect
         delay(DETAILS_DELAY_MS)
-        detailsWaiting = true
         val result = actions.details(game)
         detailsResult = result
-        detailsWaiting = false
-        val found = result.details?.takeIf { it.found } ?: return@LaunchedEffect
-        video = actions.video(game, found)
         // The disc, downloaded now so the launch animation finds it if this game is started.
-        val _ = actions.media(game, found, GameMedia.DISC)
+        val _ = actions.media(game, result.details?.takeIf { it.found }, GameMedia.DISC)
     }
     // RetroAchievements: a game that stays in focus has its progress read (or matched, the first
     // time), so the bottom info bar can show it. Saved progress shows at once.
@@ -549,8 +539,27 @@ fun GroupsScreen(
     var infoTab by remember(infoGameId) { mutableIntStateOf(INFO_ABOUT) }
     val infoScroll = remember(infoGameId, infoTab) { ScrollState(0) }
     val infoTabs = infoGame != null && achievements?.supports(infoGame) == true
-    // The case in the game info, turned around to show its back.
+    // The case in the game info, turned around to show its back, or swapped for the game's video
+    // (R1), once the game info found that it has one.
     var infoTurned by remember(infoGameId) { mutableStateOf(false) }
+    var infoVideo by remember(infoGameId) { mutableStateOf(false) }
+    var infoHasVideo by remember(infoGameId) { mutableStateOf(false) }
+    fun showInfoVideo(show: Boolean) {
+        if (show && !infoHasVideo) {
+            Feedback.play(Cue.ERROR)
+            return
+        }
+        if (show == infoVideo) return
+        Feedback.play(if (show) Cue.OPEN else Cue.CLOSE)
+        infoVideo = show
+        // The case comes back with its front showing.
+        if (show) infoTurned = false
+    }
+    fun turnInfoCase() {
+        Feedback.play(Cue.PAGE)
+        infoVideo = false
+        infoTurned = !infoTurned
+    }
     // The manual open over the game info (Select there), and whether it is still downloading.
     var manualFile by remember { mutableStateOf<File?>(null) }
     var manualLoading by remember { mutableStateOf(false) }
@@ -570,12 +579,6 @@ fun GroupsScreen(
     LaunchedEffect(infoGameId) { if (infoGameId == null) manualFile = null }
     // Holding the confirm button: a short press plays, a long one opens the game info instead.
     val hold = remember { HeldButton() }
-
-    // The TV only shows while the carousel stands still and a console has the focus (and not under
-    // the game info, which plays the video itself).
-    val carouselMoving = rowPager.isScrollInProgress ||
-        (currentGroup?.let { pagerFor(it.id).isScrollInProgress } == true)
-    val tvVideo = video.takeIf { !carouselMoving && !barFocus && !bottomFocus && infoGame == null && !searchOpen }
 
     // The blurred artwork background follows the selected game.
     val focusedArt = current?.let { it.heroUri ?: it.artworkUri }
@@ -820,21 +823,22 @@ fun GroupsScreen(
                 }
 
                 // The game info: A plays, X edits, Y favorites, up / down scroll, left / right turn the
-                // case, L1 / R1 change tabs, Select opens the manual, B closes (BackHandler).
+                // case, R1 swaps it for the video and back, L1 changes tabs, Select opens the manual,
+                // B closes (BackHandler).
                 val info = infoGame
                 if (info != null) {
                     return@onPreviewKeyEvent when (event.key) {
-                        Key.DirectionLeft, Key.DirectionRight -> { Feedback.play(Cue.PAGE); infoTurned = !infoTurned; true }
+                        Key.DirectionLeft, Key.DirectionRight -> { turnInfoCase(); true }
+                        Key.ButtonR1 -> { showInfoVideo(!infoVideo); true }
                         Key.ButtonSelect -> { openManual(info); true }
                         in confirmKeys -> { Feedback.silent(); infoGameId = null; onLaunch(info); true }
                         Key.ButtonX -> { Feedback.play(Cue.OPEN); infoGameId = null; editing = info; true }
                         Key.ButtonY -> { Feedback.play(if (info.favorite) Cue.TOGGLE_OFF else Cue.TOGGLE_ON); onToggleFavorite(info); true }
                         Key.DirectionUp -> { scope.launch { infoScroll.animateScrollBy(-160f) }; true }
                         Key.DirectionDown -> { scope.launch { infoScroll.animateScrollBy(160f) }; true }
-                        // L1 / R1: between the About and Achievements tabs.
-                        Key.ButtonL1, Key.ButtonR1 -> {
-                            val next = if (event.key == Key.ButtonL1) INFO_ABOUT else INFO_ACHIEVEMENTS
-                            if (infoTabs && next != infoTab) infoTab = next else Feedback.silent()
+                        // L1: between the About and Achievements tabs.
+                        Key.ButtonL1 -> {
+                            if (infoTabs) infoTab = if (infoTab == INFO_ABOUT) INFO_ACHIEVEMENTS else INFO_ABOUT else Feedback.silent()
                             true
                         }
                         back, Key.Back, Key.Escape -> false
@@ -1158,7 +1162,6 @@ fun GroupsScreen(
                             onHeaderPlaced = { id, anchor -> headerAnchors[id] = anchor },
                             onLaunch = onLaunch,
                             onHold = { infoGameId = it.id },
-                            tvVideo = tvVideo,
                             modifier = Modifier.fillMaxSize(),
                         )
                 }
@@ -1175,9 +1178,7 @@ fun GroupsScreen(
                     shownGroup == null -> null
                     else -> current?.title ?: "${shownGroup.games.size} games hidden"
                 },
-                withDetails = details != null && !android && shownGroup != null,
-                detailsResult = detailsResult,
-                detailsWaiting = detailsWaiting,
+                detailsResult = detailsResult.takeIf { !android && shownGroup != null },
                 achievement = if (android || achievements == null) null else current?.let { raGames[it.id] },
                 consoleId = if (android) "android" else shownGroup?.id,
                 status = {
@@ -1230,7 +1231,10 @@ fun GroupsScreen(
                 onTab = { infoTab = it },
                 case = case ?: NO_CASE_ACTIONS,
                 turned = infoTurned,
-                onTurn = { Feedback.play(Cue.PAGE); infoTurned = !infoTurned },
+                onTurn = ::turnInfoCase,
+                videoShown = infoVideo && infoHasVideo,
+                onShowVideo = ::showInfoVideo,
+                onHasVideo = { infoHasVideo = it },
                 onManual = { openManual(game) },
                 manualLoading = manualLoading,
                 scroll = infoScroll,
@@ -1315,7 +1319,7 @@ fun GroupsScreen(
             onRemoveFromOpenCollection = { openCollection?.let { onRemoveFromCollection(game, it) } },
             onSetInCollection = { id, inCollection -> onSetInCollection(game, id, inCollection) },
             onCreateCollection = { onCreateCollection(it, game) },
-            emulatorOptions = if (game.kind == GameKind.ROM) Platforms.byId(game.platformId)?.let { Emulators.candidates(it) } else null,
+            emulatorOptions = if (game.kind == GameKind.ROM) Platforms.byId(game.platformId)?.let { Emulators.candidates(it, game) } else null,
             emulatorId = game.emulatorId,
             installedEmulators = installedEmulators,
             onSetEmulator = { onSetGameEmulator(game, it) },
@@ -1364,11 +1368,8 @@ private fun BottomInfoBar(
     title: String?,
     status: @Composable () -> Unit,
     modifier: Modifier = Modifier,
-    /** Retro with ScreenScraper: the box is taller and has room for the game's facts and description. */
-    withDetails: Boolean = false,
+    /** The game's details (ES-DE's or ScreenScraper's), for its facts after the title in Retro. */
     detailsResult: DetailsResult? = null,
-    /** The lookup is running: a blinking cursor waits where the description will be. */
-    detailsWaiting: Boolean = false,
     /** The game's RetroAchievements progress, shown as "12/40" with a trophy. */
     achievement: RaGame? = null,
     /** The console's platform id ("android" for the Android view), for its pixel icon in Retro. */
@@ -1380,7 +1381,7 @@ private fun BottomInfoBar(
             modifier
                 .fillMaxWidth()
                 .padding(start = 16.dp, end = 20.dp, top = 8.dp, bottom = 10.dp)
-                .height(if (withDetails) 124.dp else 52.dp)
+                .height(52.dp)
                 .pixelPanel(
                     fill = RetroTheme.Paper.copy(alpha = 0.95f),
                     outline = RetroTheme.Khaki,
@@ -1426,21 +1427,6 @@ private fun BottomInfoBar(
                 }
                 achievement?.let { AchievementCount(it, RetroTheme.Deep, Modifier.padding(start = 16.dp)) }
                 Box(Modifier.padding(start = 12.dp)) { status() }
-            }
-            if (withDetails) {
-                val style = MaterialTheme.typography.bodyLarge.copy(fontSize = 18.sp, lineHeight = 24.sp)
-                val textModifier = Modifier.fillMaxWidth().padding(start = 4.dp, end = 4.dp, top = 6.dp)
-                val description = found?.description
-                when {
-                    description != null -> key(description) {
-                        RetroTypedText(description, style = style, color = RetroTheme.Deep, modifier = textModifier)
-                    }
-                    detailsWaiting -> RetroTypedText("", style = style, color = RetroTheme.Deep, modifier = textModifier)
-                    detailsResult == null -> Unit
-                    found != null -> Text("No description on ScreenScraper yet.", style = style, color = RetroTheme.DeepSoft, modifier = textModifier)
-                    detailsResult.error != null -> Text(detailsResult.error, style = style, color = RetroTheme.DeepSoft, maxLines = 2, modifier = textModifier)
-                    detailsResult.details?.found == false -> Text("ScreenScraper doesn't know this game.", style = style, color = RetroTheme.DeepSoft, modifier = textModifier)
-                }
             }
         }
         return
@@ -1709,8 +1695,6 @@ private fun GroupList(
     onLaunch: (Game) -> Unit,
     /** Holding a game (a long press) opens its info. */
     onHold: (Game) -> Unit,
-    /** The video of the selected game, played in a TV over the console in focus. Null for none. */
-    tvVideo: File? = null,
     modifier: Modifier = Modifier,
 ) {
     // Read through a State so the pager always sees the current list.
@@ -1771,20 +1755,7 @@ private fun GroupList(
                             onFocus = { onFocus(group) },
                             onLaunch = onLaunch,
                             onHold = onHold,
-                            hideSelected = focused && tvVideo != null,
                         )
-                        // The selected game's video, in a TV standing in front of its case (the
-                        // carousel's middle, above the title). Another game's video is a new TV, so
-                        // it switches on again.
-                        val shownVideo = tvVideo
-                        if (focused && shownVideo != null) {
-                            key(shownVideo) {
-                                RetroTv(
-                                    shownVideo,
-                                    Modifier.align(Alignment.Center).offset(y = -titleSpace / 2).height(coverHeight),
-                                )
-                            }
-                        }
                     }
                 }
             }
@@ -1961,13 +1932,10 @@ private fun GroupRow(
     onLaunch: (Game) -> Unit,
     /** Holding a game (a long press) opens its info. */
     onHold: (Game) -> Unit,
-    /** The selected game's TV stands in its place, so its case steps aside. */
-    hideSelected: Boolean = false,
 ) {
     val scope = rememberCoroutineScope()
     // Read through a State so the pager always sees the current list.
     val gamesState = rememberUpdatedState(games)
-    val hideState = rememberUpdatedState(hideSelected)
     val launchStage = LocalLaunchStage.current
     val rowScale by animateFloatAsState(if (focused) 1f else 0.9f, label = "rowScale")
     val rowDim by animateFloatAsState(if (focused) 0f else 0.3f, label = "rowDim")
@@ -2005,10 +1973,10 @@ private fun GroupRow(
                 val scale = lerp(1f, 0.84f, distance()) * rowScale
                 scaleX = scale
                 scaleY = scale
-                // Fully hidden (not faded), so the shadow never ends up in an offscreen layer. Hidden
-                // while the TV stands in its place, and while its copy flies out for a launch.
+                // Fully hidden (not faded), so the shadow never ends up in an offscreen layer, while
+                // its copy flies out for a launch.
                 val middle = distance() < 0.5f
-                alpha = if (middle && (hideState.value || launchStage.flying == game.id)) 0f else 1f
+                alpha = if (middle && launchStage.flying == game.id) 0f else 1f
             }
                 // The launch animation lifts the case off from exactly here.
                 .onGloballyPositioned { if (focused && page == pager.currentPage) launchStage.report(game.id, it) }

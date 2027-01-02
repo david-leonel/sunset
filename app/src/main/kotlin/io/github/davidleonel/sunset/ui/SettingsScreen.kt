@@ -58,6 +58,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import io.github.davidleonel.sunset.data.BackgroundPalette
 import io.github.davidleonel.sunset.data.AppTheme
+import io.github.davidleonel.sunset.data.EsDeState
 import io.github.davidleonel.sunset.data.SavedDetails
 import io.github.davidleonel.sunset.data.BackgroundStyle
 import io.github.davidleonel.sunset.data.CollectionInfo
@@ -139,6 +140,10 @@ fun SettingsScreen(
     savedDetails: SavedDetails,
     onRefreshSavedDetails: () -> Unit,
     onClearSavedDetails: () -> Unit,
+    esDe: EsDeState,
+    onEsDeAutomatic: () -> Unit,
+    onEsDeOff: () -> Unit,
+    onPickEsDeFolder: () -> Unit,
     sounds: Boolean,
     onSounds: (Boolean) -> Unit,
     soundVolume: Float,
@@ -149,6 +154,7 @@ fun SettingsScreen(
     onSetRaAccount: (user: String, key: String) -> Unit,
 ) {
     var showAccountDialog by remember { mutableStateOf(false) }
+    var showEsDeDialog by remember { mutableStateOf(false) }
     var showRaDialog by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) { onRefreshSavedDetails() }
     var showSortDialog by remember { mutableStateOf(false) }
@@ -269,6 +275,22 @@ fun SettingsScreen(
             item { SectionHeader("Descriptions and videos") }
             item {
                 ListItem(
+                    headlineContent = { Text("ES-DE's game data") },
+                    supportingContent = {
+                        Text(
+                            when {
+                                esDe.wanted == null -> "Off. Tap to use the descriptions, covers and videos ES-DE downloaded"
+                                esDe.folder == null -> "Nothing found in ${esDe.wanted}. Tap to pick ES-DE's folder"
+                                else -> "${esDe.folder}: ${esDe.gameLists} ${if (esDe.gameLists == 1) "game list" else "game lists"}, " +
+                                    "media for ${esDe.mediaSystems} ${if (esDe.mediaSystems == 1) "system" else "systems"}. Used before ScreenScraper"
+                            },
+                        )
+                    },
+                    modifier = Modifier.clickable { showEsDeDialog = true },
+                )
+            }
+            item {
+                ListItem(
                     headlineContent = { Text("ScreenScraper account") },
                     supportingContent = {
                         Text(
@@ -285,7 +307,7 @@ fun SettingsScreen(
                 ListItem(
                     headlineContent = { Text("Play game videos") },
                     supportingContent = {
-                        Text("A short clip plays when you stay on a game. Each is downloaded the first time (a few MB), up to 1 GB is kept")
+                        Text("A short clip in the game info (hold a game, then R1). Each is downloaded the first time (a few MB), up to 1 GB is kept")
                     },
                     trailingContent = { Switch(checked = gameVideos, onCheckedChange = null) },
                     modifier = Modifier.clickable { onGameVideos(!gameVideos) },
@@ -310,8 +332,8 @@ fun SettingsScreen(
                 Text(
                     when {
                         !screenScraperAvailable ->
-                            "This build doesn't have Sunset's ScreenScraper developer ID yet, so descriptions and videos are off."
-                        else -> "Shown in the Retro theme's Groups menu style: the description in the box at the bottom, the video in a TV."
+                            "This build doesn't have Sunset's ScreenScraper developer ID yet, so only ES-DE's descriptions and videos show."
+                        else -> "Shown in the game info. The Retro theme's Groups menu style also shows the year, genre and players in the bottom info bar."
                     },
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -873,6 +895,47 @@ fun SettingsScreen(
                 }
             },
             confirmButton = { TextButton(onClick = { showShapeDialog = false }) { Text("Close") } },
+        )
+    }
+
+    if (showEsDeDialog) {
+        val custom = esDe.wanted != null && !esDe.automatic
+        AlertDialog(
+            onDismissRequest = { showEsDeDialog = false },
+            title = { Text("ES-DE's game data") },
+            text = {
+                Column {
+                    ChoiceRow(
+                        title = "Automatic",
+                        subtitle = "The ES-DE folder on internal storage",
+                        selected = esDe.automatic,
+                        enabled = true,
+                        onClick = { onEsDeAutomatic(); showEsDeDialog = false },
+                    )
+                    ChoiceRow(
+                        title = "Choose the folder",
+                        subtitle = if (custom) esDe.wanted else "Where ES-DE keeps its gamelists and downloaded_media",
+                        selected = custom,
+                        enabled = true,
+                        onClick = { onPickEsDeFolder(); showEsDeDialog = false },
+                    )
+                    ChoiceRow(
+                        title = "Off",
+                        subtitle = "Don't use ES-DE's data",
+                        selected = esDe.wanted == null,
+                        enabled = true,
+                        onClick = { onEsDeOff(); showEsDeDialog = false },
+                    )
+                    Text(
+                        "Sunset reads ES-DE's files where they are, without copying them: each game's description and facts, " +
+                            "and its cover, back cover, disc, fan art, video and manual. Games ES-DE has nothing for are looked up on ScreenScraper.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(top = 12.dp),
+                    )
+                }
+            },
+            confirmButton = { TextButton(onClick = { showEsDeDialog = false }) { Text("Close") } },
         )
     }
 

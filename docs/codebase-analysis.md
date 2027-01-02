@@ -41,7 +41,7 @@ All versions are in `gradle/libs.versions.toml`.
 
 ```
 app/src/main/kotlin/io/github/davidleonel/sunset/
-  SunsetApplication.kt     App object: lazy Room database + Prefs; disables StrictMode VM checks
+  SunsetApplication.kt     App object: lazy Room database + Prefs, sounds
   MainActivity.kt          The only real Activity (LAUNCHER + HOME). Maps gamepad A/B to confirm/back
   PinShortcutActivity.kt   Accepts "pin shortcut" requests from other apps while Sunset is the home app
   MainViewModel.kt         All app state and actions (~700 lines): scan, launch, artwork, settings, backup
@@ -50,10 +50,13 @@ app/src/main/kotlin/io/github/davidleonel/sunset/
     Game.kt, GameDao.kt, AppDatabase.kt   Room entity, queries, database (with its migrations)
     GameCollection.kt, CollectionDao.kt   User collections: tables and queries
     Prefs.kt               Every setting (SharedPreferences), backup export/import of settings
-    Platforms.kt           25 systems: folder names, extensions, emulator preference order, RetroArch core
-    Emulators.kt           20 emulator definitions: package, activity, action, data/extras templates
-    EmulatorLauncher.kt    Fills the templates and builds the launch Intent
-    RomScanner.kt          Walks platform folders, cleans file names into titles
+    Platforms.kt           29 systems: folder names, extensions, folder games, emulator preference order, RetroArch core
+    Emulators.kt           51 emulator definitions, after ES-DE's: package, activity, a Launch (action, categories,
+                           data and typed extras) and per-file launches, the files each accepts
+    EmulatorLauncher.kt    Fills the templates ({safuri}, {provider}, {content}...), shares content:// URIs, builds the Intent
+    RomScanner.kt          Walks platform folders; playlists, cue sheets and first discs; cleans file names into titles
+    ArcadeNames.kt         Full names of arcade games by MAME short name, read from assets/arcade-names.tsv
+    EsDe.kt                ES-DE's game lists and downloaded media, read in place: details, pictures, videos, manuals
     PeanutsNative.kt       Finds Peanuts Native's .nutshell entries (its games, shown under Recomps)
     Recompa.kt             Tells which installed apps are Recompa's ports (installer + its catalog, cached daily)
     LibraryRepository.kt   Diffs scan results against the database
@@ -100,13 +103,13 @@ RetroTv.kt             Pixel-art TV that plays a game's video (MediaPlayer on a 
 GameInfoOverlay.kt     Groups: everything about one game (case or video, details, library facts), opened by holding it
 LaunchAnimation.kt     Retro launch: the case lifts off, a pixel dissolve covers the screen, title and loading bar
 SearchOverlay.kt       Groups: the search that drops down from the top bar, and the matching (searchForm, searchGames)
-StatusPanel.kt         Groups: hides the status bar; the status button and the panel that replaces it (StatusPanelState: its D-pad)
+StatusPanel.kt         Groups: HideStatusBar; the status button and the panel that replaces it (StatusPanelState: its D-pad)
 Feedback.kt            Menu sounds (made in code: pulse waves for Retro, sine ticks for Modern) and vibration, hooked to every key
 Achievements.kt        RetroAchievements in the UI: AchievementsActions, the game info's tab, the bottom info bar's count
 CaseArt.kt             The disc / cartridge / card of each console (pixel-drawn or ScreenScraper's), the back of the box
 ConsoleIcons.kt        Pixel icons of each console, for Retro's console headings and bottom info bar
 ManualViewer.kt        A game's PDF manual over the screen (PdfRenderer), with ManualState for the D-pad
-DetailsActions.kt      Hands the ScreenScraper lookups to the Groups screen
+DetailsActions.kt      Hands the details, videos and pictures (ES-DE's, then ScreenScraper's) to the screens
 RetroBackground.kt     Retro versions of the drawn backgrounds (dithered sky, pixel waves, pixel desktop)
     AppsIcon.kt, ArtworkActions.kt   Icon vector, action bundle for dialogs
 ```
@@ -117,9 +120,9 @@ RetroBackground.kt     Retro versions of the drawn backgrounds (dithered sky, pi
 
 ### 4.1 Startup and lifecycle
 
-1. `SunsetApplication` creates the Room database (`sunset.db`) and `Prefs` lazily. It also replaces the StrictMode VM
-   policy with an empty one, so the app can send `file://` URIs to other apps without Android throwing
-   `FileUriExposedException`, and starts `Feedback`, which writes its sounds to `cacheDir/sfx` once.
+1. `SunsetApplication` creates the Room database (`sunset.db`) and `Prefs` lazily, and starts `Feedback`, which
+   writes its sounds to `cacheDir/sfx` once. No launch sends a `file://` URI any more (4.5), so Android's StrictMode
+   default stays in place.
 2. `MainActivity` is `singleTask` and registered for both `LAUNCHER` and `HOME`, so it can be the device's home
    screen. It renders `SunsetTheme { SunsetRoot() }`.
 3. `MainViewModel` starts four jobs on creation: refresh system state (file permission, default-home status, which
@@ -140,7 +143,7 @@ Everything shown in the launcher is one row in the Room table `games`:
 | `kind` | `ROM`, `APP` or `SHORTCUT` |
 | `title`, `platformId`, `path` | Display name; system id; absolute file path (unique) for ROMs |
 | `packageName`, `shortcutId` | For apps and shortcuts |
-| `artworkUri`, `heroUri` | `file://` paths to images in the app's private storage |
+| `artworkUri`, `heroUri` | `file://` paths to images in the app's private storage, or in ES-DE's media folder (4.6.1) |
 | `inGames`, `hidden` | Shown in the games view (true) or on the Apps page; hidden from the Apps page |
 | `favorite`, `emulatorId`, `lastPlayed`, `addedAt` | Favorites, per-game emulator, sorting data |
 | `playTimeMs`, `playCount` | Play time and the number of timed sessions (4.5), for the game info and "Most played" |
@@ -166,12 +169,21 @@ all toggles and enums, dock order (JSON list of ids), per-platform emulator choi
 
 - It looks one level down for folders whose name matches a platform (`psx`, `ps1`, `gc`, `snes`, ... see
   `Platforms.kt`). Unknown folders are ignored.
-- Inside each, it walks up to 3 levels deep and keeps files whose extension belongs to that platform.
+- Inside each, `gamesIn()` walks up to 3 levels deep and keeps files whose extension belongs to that platform, and
+  folders that are one game (`Platform.folderGames`: PS3's `<game>.ps3`), which it doesn't enter.
+- A game of several files is listed once: the files an `.m3u` lists are dropped, so are the tracks of a `.cue` or
+  `.gdi` (read only in folders that hold other game files), and of `Game (Disc 1)`, `Game (Disc 2)`... with no
+  playlist only the lowest disc stays, keeping its path. Paths are compared without case, as Android's storage does.
 - `cleanTitle()` strips `(USA)`, `[!]` style tags, underscores and moves trailing articles
-  (`"Legend of Zelda, The"` becomes `"The Legend of Zelda"`).
+  (`"Legend of Zelda, The"` becomes `"The Legend of Zelda"`). Arcade and Neo Geo files get MAME's full name instead
+  (`ArcadeNames`, which reads through the 2 MB `assets/arcade-names.tsv` once per scan for the names it needs,
+  without keeping it): the part before " / ", without the version and region.
 - The result is diffed against the database by path: new files are inserted, vanished files are deleted, and existing
-  rows are left alone so edits survive. A folder that can't be read (SD card removed) returns `null`, and its games are
-  kept instead of deleted.
+  rows are left alone so edits survive. A row whose title is still `cleanTitle(file name)` takes the scanner's title
+  when that differs (how existing arcade rows got their names); an edited title stays. A folder that can't be read (SD
+  card removed) returns `null`, and its games are kept instead of deleted.
+- `RomScannerTest` (JVM unit tests on temporary folders) covers playlists, cue and gdi sheets, first discs, PS3
+  folders and the titles.
 
 It uses `java.io.File` with "All files access" (`MANAGE_EXTERNAL_STORAGE`). This is fast and is what ES-DE and similar
 frontends also rely on.
@@ -188,24 +200,34 @@ frontends also rely on.
 
 1. The user presses A (or taps the centered card). `SunsetRoot.launchWithAnimation` shows the black circle-reveal
    overlay, waits 300 ms, then calls `MainViewModel.launchGame`.
-2. Apps and shortcuts are started directly. For ROMs the emulator is chosen in this order:
+2. Apps and shortcuts are started directly. For ROMs `Emulators.forGame` chooses the emulator in this order, counting
+   only emulators that accept the game's file (`Emulator.accepts`: Winlator `.desktop`, GameNative `.steam`...):
    1. the per-game emulator, if installed and valid for the platform,
    2. the user's per-platform choice,
    3. the first installed emulator in the platform's preference list (`Platforms.kt`).
 3. The ROM folder that contains the game is found (longest matching prefix), to get its folder-picker (SAF tree) URI.
-4. `EmulatorLauncher.buildIntent` fills the emulator's templates:
+4. `EmulatorLauncher.buildIntent` takes the emulator's `Launch` for the file (`launchesFor` picks another one for a
+   game folder or a kind of file: aPS3e has three) and fills its templates, working out only those it uses:
 
    | Placeholder | Value |
    |---|---|
    | `{path}` | `/storage/emulated/0/Roms/psp/Game.iso` |
-   | `{uri}` | `file:///storage/emulated/0/Roms/psp/Game.iso` |
-   | `{safuri}` | `content://` document URI built from the picked folder (used by Switch emulators) |
+   | `{safuri}` | `content://` document URI built from the picked folder's tree URI (ES-DE's `%ROMSAF%`) |
+   | `{provider}` | `content://io.github.davidleonel.sunset.games/storage/...` from Sunset's `FileProvider` (ES-DE's `%ROMPROVIDER%`; Eden, Panda3DS) |
    | `{name}` | File name without extension |
+   | `{content}` | First line of the file: a `.psvita` title id, a `.steam` app id, a PS3 game id |
+   | `{store}` | `STEAM`, `EPIC`, `GOG`, `AMAZON` or `CUSTOM_GAME` by extension (GameNative) |
+   | `{package}` | The emulator's package |
    | `{core}`, `{config}` | RetroArch core path and config path |
-   | `{titleid}` | First line of a `.psvita` file (Vita3K) |
 
-   It sets component, action, data and extras, adds `NEW_TASK | CLEAR_TASK`, and grants read permission when a
-   `{safuri}` is sent. Emulators with no known launch method (`opensOnly`) are simply opened.
+   It sets component (or an older activity name from `oldActivities` when the installed version has that), action
+   (or none), categories, data and string, boolean, integer and array extras, and adds `NEW_TASK | CLEAR_TASK`.
+   Every `content://` URI in the data or the string extras also goes in the intent's `ClipData`, with
+   `FLAG_GRANT_READ_URI_PERMISSION`: the flag only covers data and clip data, and emulators like DuckStation take the
+   URI in an extra. Sunset can pass on the tree URI's persistable read grant for documents under it, and grants its own
+   provider's URIs. Something missing (no folder permission for a `{safuri}`, an empty id file, a non-number for an
+   integer extra) throws `LaunchProblem`, shown as is. Emulators with no known launch method (`opensOnly`) are simply
+   opened.
 5. On success `lastPlayed` is updated and a play session starts. Failures show a snackbar and go to the debug log.
    The overlay clears when the launcher stops (the game took over) or after 2.5 seconds.
 6. **Play time** (`PlayTracker`): the session (game id, `SystemClock.uptimeMillis()`, Android's boot count) is saved
@@ -225,16 +247,33 @@ frontends also rely on.
   `custom_` prefix and are never replaced automatically.
 - Renaming a game clears its automatic cover and hero image so they are looked up again.
 - **Hero images** (wide banners) are fetched only while the "Game artwork" background is selected.
+- **ES-DE first:** after each scan, and before each SteamGridDB run, `EsDe.fillArtwork` gives games without a cover
+  ES-DE's `covers` picture and games without a hero its `fanart` (else `screenshots`), as `file://` URIs into ES-DE's
+  folder, nothing copied. Those aren't `auto_` covers, so renames and shape changes keep them, and backups skip them
+  (they come back on the next scan). Removing a game's cover adds it to `esde_cover_skip`, so ES-DE's isn't put back.
 
-### 4.6.1 Descriptions and videos (ScreenScraper)
+### 4.6.1 Descriptions and videos (ES-DE, ScreenScraper)
 
-- Shown in the Retro theme's Groups style when the build has Sunset's developer credentials (`BuildConfig.SS_DEV_ID`,
-  from `local.properties`) and the user entered their ScreenScraper account. `SunsetRoot` then hands `DetailsActions`
-  to `GroupsScreen`.
+- Shown in the Retro theme's Groups style (and in both themes' game info) when ES-DE's folder has data, or when the
+  build has Sunset's developer credentials (`BuildConfig.SS_DEV_ID`, from `local.properties`) and the user entered
+  their ScreenScraper account. `SunsetRoot` then hands `DetailsActions` to the screens.
+- **ES-DE** (`EsDe`, read in place): the folder is `Prefs.esDeFolder` (null: `/storage/emulated/0/ES-DE`; `off`), in
+  use when it has `gamelists` or `downloaded_media`. A game's place is its system folder's name and its path inside it
+  (the nearest parent whose name is one of the platform's folders). `details` reads
+  `gamelists/<system>/gamelist.xml` loosely with regexes (ES-DE's files have two top-level elements, which strict XML
+  parsers refuse), keeps the last 4 lists and reads one again when its file changes; entries with nothing to show are
+  dropped. Media are found through an index per system and type (`covers`, `backcovers`, `physicalmedia`, `fanart`,
+  `screenshots`, `videos`, `manuals`), keyed by the path without extension, listed again when the folder changes or
+  after 5 minutes. `MainViewModel.gameDetails` asks ES-DE first (`DetailsResult.source` = `ESDE`, so the notes name
+  it), then ScreenScraper; video, back cover, disc and manual likewise, so ES-DE's media work for games ScreenScraper
+  found too. `EsDe.media` remembers what it found for `cachedMedia`. Changing the folder drops the pictures taken
+  from the old one. `EsDeTest` covers the game list reader.
 - **On demand:** 700 ms after a game gets the focus, `GameDetailsRepository.details` returns the saved row from
-  `game_details`, or looks the game up. The description types out in the bottom box; then `video` returns the cached
-  file (`cacheDir/videos/<id>.mp4`) or downloads it, and `RetroTv` plays it in front of the case (the case is hidden
-  meanwhile). Moving on drops both at once; a running lookup finishes in the ViewModel's scope and is saved.
+  `game_details`, or looks the game up. The year, genre and players show after the title in the bottom info bar.
+  Moving on drops them at once; a running lookup finishes in the ViewModel's scope and is saved. The description and
+  the video are only in the game info: when it opens, `video` returns ES-DE's file, the cached one
+  (`cacheDir/videos/<id>.mp4`) or downloads it, and `RetroTv` (Modern: `GameVideo`) plays it in the case's place
+  once the player asks for it (R1). Nothing plays in the carousel.
 - **Finding the game:** files up to 256 MB are identified by CRC32, MD5, SHA-1 and size (`jeuInfos.php`, which
   ScreenScraper requires for file lookups); otherwise, and when that finds nothing, by name (`jeuRecherche.php` with
   the platform's system id; the best match is then fetched by id). Android apps without a platform are skipped.
@@ -243,13 +282,13 @@ frontends also rely on.
   too and retried after 14 days; a rename deletes the row, so the new name is looked up.
 - **Limits:** one request at a time (a free account has one thread). Problems every request would hit (credentials
   rejected, daily quota, API closed) stop lookups until the account changes; passing ones (no network, busy) make
-  that game wait a minute. Errors show in the bottom box. Videos are capped at 1 GB, least recently played first out.
+  that game wait a minute. Errors show in the game info. Videos are capped at 1 GB, least recently played first out.
 - A game without artwork also gets ScreenScraper's `box-2D` cover (as an automatic `auto_` cover).
 - **Box, disc and manual:** the lookup also stores the URLs of `box-2D-back`, `support-2D` and `manuel`.
   `GameDetailsRepository.media` downloads the back cover when the game info opens and the disc when a game has been
   in focus (so the launch animation, which can't wait, finds it with `cachedMedia`), to `cacheDir/media`.
-  `manual` returns a PDF the user has first (beside the ROM, in a `manuals` folder beside it, or in
-  `ES-DE/downloaded_media/<system>/manuals`), else downloads ScreenScraper's to `cacheDir/manuals` (kept only if it
+  `manual` returns a PDF the user has first (beside the ROM, or in a `manuals` folder beside it), then ES-DE's,
+  else downloads ScreenScraper's to `cacheDir/manuals` (kept only if it
   starts with `%PDF`; 300 MB at most, least recently opened first out). All downloads share one `fetch` that
   checks the content type and size, under the same one-request-at-a-time lock. `CaseActions` hands manuals and
   cached pictures to the screens; manuals the user has work without ScreenScraper.
@@ -280,8 +319,11 @@ frontends also rely on.
 - **Game info** (`GameInfoOverlay`, both themes): opened in Groups by a long press or by holding the confirm button.
   The confirm button therefore launches on key up: key down starts a 450 ms timer (`HeldButton`), which opens the
   info if it runs out; key up before that launches. Repeats are ignored, and any other button cancels the hold. The
-  overlay's keys (A play, X edit, Y favorite, up / down scroll, left / right turn the case, L1 / R1 tabs, Select
-  manual, B close) are handled in `GroupsScreen`'s key handler. The case turns with `GameBox3D`'s `back`: seen from
+  overlay's keys (A play, X edit, Y favorite, up / down scroll, left / right turn the case, R1 video, L1 tabs,
+  Select manual, B close) are handled in `GroupsScreen`'s key handler. The case shows first; the video (fetched when
+  the info opens) only replaces it on request: R1, the "R1 Video" button under the case, or a horizontal swipe over it
+  (`detectHorizontalDragGestures`, 48 dp: right shows, left hides). The overlay reports whether there is a video
+  (`onHasVideo`), so R1 without one plays the error sound; turning the case hides the video. The case turns with `GameBox3D`'s `back`: seen from
   behind, a case is the same box turned 180 degrees less, so past 90 degrees it draws the back where the front was
   and swaps the spine and the open edge (Modern flips a flat card). The back is ScreenScraper's scan, or
   `BackCover` prints one.
@@ -320,9 +362,10 @@ frontends also rely on.
     row (`searchSelected`, -1 for the field) is driven by `GroupsScreen`'s key handler. "Go to" switches the view
     (Recomps for recomps, Android for apps), then `goToGameId` waits for that view's consoles and scrolls the
     vertical pager and the console's carousel to the game.
-  - *Status (Groups):* `HideStatusBar` hides Android's status bar while `GroupsScreen` is on screen
-    (`WindowInsetsControllerCompat`, `BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE`, so a swipe from the top still shows it
-    for a moment) and shows it again when the screen leaves, so Settings keeps it. Its place is taken by the status
+  - *Status (Groups):* `HideStatusBar`, called by `SunsetRoot` while the Groups menu style is chosen, hides Android's
+    status bar on every screen, Settings and the setup included (`WindowInsetsControllerCompat`,
+    `BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE`, so a swipe from the top still shows it for a moment). It hides it again on
+    each `ON_RESUME`, in case another app left it showing, and shows it when another menu style is picked. Its place is taken by the status
     button at the right of the bottom info bar: a battery glyph with a bolt while charging, red at 15% or less.
     The button opens `StatusPanel`, which rises from it (`Modifier.risingFrom`, right edges aligned, no taller than
     the room above the button): the clock and date, then a scrolling list of lines (battery, volume, brightness,
@@ -458,7 +501,7 @@ frontends also rely on.
 - Handheld-aware performance: one-time CPU blur, a cover cache that survives memory pressure, the cold-start curtain,
   an option to stop background animation.
 - Security basics are right: API key excluded from backups, ZIP path traversal blocked, `allowBackup=false`.
-- RetroArch and Vita3K launch commands match ES-DE exactly.
+- The launch commands follow ES-DE's tested ones (5.3), with `content://` URIs and per-file read grants.
 
 ### 5.2 Problems and risks
 
@@ -466,8 +509,8 @@ frontends also rely on.
 
 | # | Problem | Why it matters |
 |---|---|---|
-| H1 | Emulator launch data hasn't been verified and differs from ES-DE for most standalone emulators (table in 5.3). | This decides whether games start at all. Several emulators get a raw path or `file://` URI. With scoped storage, an emulator that doesn't itself have "All files access" can't open that path. A `content://` URI with a read grant works regardless, which is why ES-DE uses one. |
-| H2 | StrictMode VM policy is wiped process-wide to allow `file://` URIs. | Hides the problem behind H1 instead of fixing it, and turns off every other VM check. |
+| H1 | ~~Emulator launch data differs from ES-DE~~ Done: the launches follow ES-DE's (5.3), handing `content://` URIs with a read grant. Still to do: try them with the real emulators on the Odin. On the test emulator, the SAF and FileProvider grants were checked with Android's HTML viewer standing in for an emulator (the grant appears in `dumpsys activity permissions`), and the Winlator there is a stub without `XServerDisplayActivity`. | This decides whether games start at all. |
+| H2 | ~~StrictMode VM policy wiped to allow `file://` URIs~~ Done: no launch sends `file://` any more, and the workaround is gone. | |
 | H3 | Emulator and platform definitions are Kotlin code. | Every launch fix needs a rebuild and reinstall. ES-DE keeps the same information in data files. |
 
 **Medium**
@@ -478,12 +521,12 @@ frontends also rely on.
 | M2 | One ViewModel for the whole app (~700 lines). | Hard to test and reason about as features grow. |
 | M3 | The UI observes the whole table. Every write (each downloaded cover, each launch) re-emits every row, and the UI re-filters and re-sorts during composition. | Fine at a few hundred games, sluggish at several thousand. |
 | M4 | A ROM's identity is its absolute path. | If the SD card mounts under a different path or a folder is renamed, games are deleted and re-added, losing titles, favorites, covers and play history. |
-| M5 | Multi-disc games appear several times: `Game.m3u`, `Game (Disc 1).cue`, `Game (Disc 2).cue` all match and clean to the same title. | Duplicate cards on PSX, Saturn, Dreamcast. |
-| M6 | Arcade ROMs keep their short names (`sf2.zip` becomes "sf2"). | Useless titles and artwork misses. |
+| M5 | ~~Multi-disc games appear several times~~ Done: playlists, cue and gdi tracks and first discs (4.3). Discs of one game in different formats are still listed apart. | |
+| M6 | ~~Arcade ROMs keep their short names~~ Done: MAME's full names from ES-DE's list (4.3). | |
 | M7 | Artwork matching takes the first SteamGridDB result for the title, with no platform hint. One source only, and it needs an API key. | Wrong covers for common titles ("Tetris", remakes, ports). |
 | M8 | "Already tried" lists are `SharedPreferences` string sets that grow forever and are rewritten on every change. | Minor slowness and clutter; belongs in the database. |
 | M9 | Scans and artwork downloads run in the ViewModel scope. | They stop whenever Android kills the launcher, which happens often while heavy games run. |
-| M10 | No automated tests, no CI, release build not minified. Room schemas are exported, but no migration test runs them. | Regressions go unnoticed until someone tries the app. |
+| M10 | Few automated tests (JVM unit tests for the scanner and ES-DE's game lists, `gradlew testDebugUnitTest`), no CI, release build not minified. Room schemas are exported, but no migration test runs them. | Regressions go unnoticed until someone tries the app. |
 
 **Low**
 
@@ -498,27 +541,26 @@ frontends also rely on.
 
 ### 5.3 Emulator launch commands: Sunset vs ES-DE
 
-ES-DE's placeholders: `%ROM%` is the raw path, `%ROMSAF%` a `content://` SAF URI, `%ROMPROVIDER%` a FileProvider URI.
+ES-DE's placeholders: `%ROM%` is the raw path, `%ROMSAF%` a `content://` SAF URI (Sunset's `{safuri}`),
+`%ROMPROVIDER%` a FileProvider URI (`{provider}`), `%INJECT%` a file's content (`{content}`).
 
-| Emulator | Sunset sends | ES-DE sends |
+Every emulator Sunset shares with ES-DE is now started the way ES-DE starts it: the same activity, action,
+categories, data and extras (typed: string, boolean, integer, array), with SAF or FileProvider URIs where ES-DE uses
+them. Sunset added ES-DE's entries for 3DS (Azahar, Lime3DS, AzaharPlus, Citra, Mandarine, Panda3DS, RetroArch's
+Azahar core), Wii U (Cemu), PS3 (aPS3e in its three forms, ARMSX3, EmuCoreC), Windows (Winlator Glibc, Cmod, PRoot,
+WinNative, GameNative, GameHub Lite), Xbox (X1 BOX, Xenra), Xbox 360 (aX360e), Dreamcast (Redream), ARMSX2's
+other builds and NetherSX2's Turnip builds. What is left different:
+
+| Emulator | Sunset | ES-DE |
 |---|---|---|
-| RetroArch | Extras `ROM` = path, `LIBRETRO` = core, `CONFIGFILE` | Same |
-| Vita3K | Array extra `AppStartParameters` = `-r <titleid>` | Same |
-| PPSSPP | `VIEW`, data = `file://` URI | `VIEW` + `DEFAULT` category, data = SAF URI |
-| DuckStation | Extra `bootPath` = raw path | `CLEAR_TASK`+`CLEAR_TOP`, `resumeState=false`, `bootPath` = SAF URI |
-| NetherSX2 | Extra `bootPath` = raw path | `MAIN`, `CLEAR_TASK`+`CLEAR_TOP`, `bootPath` = SAF URI |
-| ARMSX2 | Opens the app only ("no known way") | `VIEW`, data = SAF URI (activity `com.armsx2.MainActivity`) |
-| hakuX | Opens the app only | `.LauncherActivity`, `VIEW`, data = SAF URI |
-| Dolphin | `ui.main.MainActivity`, `VIEW`, extra `AutoStartFile` = raw path | `ui.main.TvMainActivity`, `MAIN` + `LEANBACK_LAUNCHER`, `AutoStartFile` = SAF URI |
-| melonDS | `LAUNCH_ROM`, extra `uri` = `file://` URI | `LAUNCH_ROM`, extra `uri` = SAF URI |
-| DraStic | `VIEW`, data = raw path with no scheme | `CLEAR_TASK`+`CLEAR_TOP`, data = SAF URI |
-| Eden (Switch) | `VIEW`, data = SAF URI | action `android.nfc.action.TECH_DISCOVERED`, data = FileProvider URI |
-| Xendroid | `VIEW`, extra `game_uri` = raw path | data = SAF URI |
-| Flycast | `VIEW`, data = `file://` URI | `VIEW`, data = SAF URI |
-| M64Plus FZ | `VIEW`, data = `file://` URI | `VIEW`, data = SAF URI |
+| All | `NEW_TASK` + `CLEAR_TASK` always | `CLEAR_TASK` + `CLEAR_TOP` on some; `CLEAR_TASK` already starts a fresh task, so `CLEAR_TOP` adds nothing |
+| Yuzu, Yuzu EA, Sudachi | `VIEW`, data = SAF URI (kept from before) | Not listed any more |
+| Xendroid Plus | Xendroid's command, on its own package | Not listed |
+| GameNative | One entry; `game_source` from the file's extension (`{store}`) | One entry per store |
+| GameHub Lite | Sends `steamAppId` and `localGameId` | Also a "Local" entry with `localGameId` only |
 
-ES-DE also has tested entries for systems Sunset lacks: 3DS (Azahar), Wii U (Cemu), PS3 (aPS3e), Xbox (X1 BOX),
-Xbox 360 (aX360e), Windows/Steam (Winlator, GameNative, GameHub Lite), MAME4droid, Redream, and many more.
+Not added: ES-DE's emulators for systems Sunset doesn't have (MAME4droid, the computer systems and many more), the
+nightly or fork builds of Dolphin and melonDS, Kenji-NX, Skyline, and RetroArch's 32-bit package.
 
 Sources: <https://gitlab.com/es-de/emulationstation-de/-/blob/master/resources/systems/android/es_systems.xml>,
 <https://gitlab.com/es-de/emulationstation-de/-/blob/master/resources/systems/android/es_find_rules.xml>,
@@ -553,17 +595,14 @@ Next steps, in priority order (the first two decide whether games launch):
 1. **Emulator and system definitions as data.** A JSON file in the app's assets, overridable by a user file on
    storage, modeled on ES-DE's command syntax so its tested entries can be reused. Add a "test launch / show intent"
    screen for debugging.
-2. **Hand emulators `content://` URIs** (SAF from the picked folder, or our own FileProvider), like ES-DE. Remove the
-   StrictMode workaround. Keep raw paths only where an emulator needs them (RetroArch).
+2. ~~**Hand emulators `content://` URIs**~~ Done (4.5), with ES-DE's commands and systems.
 3. **Settings in Jetpack DataStore** behind one `Settings` data class exposed as a single `Flow`. Screens read it
    directly, which removes the six-places-per-setting pattern.
 4. **One ViewModel per screen** (Games, Apps, Settings, Setup) on top of repositories, and Navigation Compose with
    type-safe routes. Manual dependency injection is enough at this size; Hilt is optional.
 5. **Database:** migration tests, a separate table for artwork attempts, filtering and sorting in SQL, and a stable ROM identity (path relative to the ROM folder plus volume, optional file hash) so an SD
    card path change keeps metadata.
-6. **Scanner:** group multi-disc games (the `.m3u` wins, its discs are hidden), skip `.bin` files that a `.cue`
-   references, map arcade short names to full titles with a MAME/FBNeo name list, optionally import ES-DE
-   `gamelist.xml`.
+6. ~~**Scanner:** multi-disc games, cue tracks, arcade names, ES-DE's `gamelist.xml`~~ Done (4.3, 4.6.1).
 7. **Background work through WorkManager** (scans, scraping), so it survives the launcher being killed.
 8. **Networking via OkHttp or Ktor + kotlinx.serialization**, and a pluggable scraper interface: SteamGridDB,
    libretro-thumbnails (no API key needed, per platform), ScreenScraper (metadata, hash matching). Pass the platform
@@ -579,22 +618,22 @@ Next steps, in priority order (the first two decide whether games launch):
 ## 8. Feature ideas
 
 Done since this list was written: search (Groups), the game details page (game info), play time, RetroAchievements,
-the status panel with quick settings, menu sounds and vibration, manuals, back covers and discs.
+the status panel with quick settings, menu sounds and vibration, manuals, back covers and discs, ES-DE's game lists
+and media, multi-disc games, arcade names, 3DS, Wii U, PS3 and Windows games.
 
 **Library**
 - A gamepad-friendly on-screen keyboard for search.
 - A "Continue playing" row, filters (genre, unplayed, favorites).
 - Collections: custom order inside a collection (for example by release), cover art for the collection itself.
-- Duplicate and multi-disc merging, region preference.
+- Duplicate merging (the same game in two regions or formats), region preference.
+- Import ES-DE's favorites and play counts (its `gamelist.xml` has them; only details and media are read now).
 
 **Metadata**
 - Screenshots in the game info.
-- Import ES-DE `gamelist.xml` and its downloaded media folder (manuals there are already used).
 - RetroAchievements hashing for disc systems (PlayStation, PSP, Saturn, Dreamcast, GameCube), which are matched by
   name for now.
 
 **Launching**
-- More systems with tested commands: 3DS, Wii U, PS3, Xbox, Windows/Steam games via Winlator or GameNative.
 - Per-game RetroArch core, launch profiles, a "test launch" screen.
 
 **Play tracking**

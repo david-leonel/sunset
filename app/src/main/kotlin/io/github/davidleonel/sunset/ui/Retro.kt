@@ -633,44 +633,6 @@ fun RetroTypewriter(text: String, style: TextStyle, color: Color, modifier: Modi
     Text(shown, style = style, maxLines = 1, modifier = modifier)
 }
 
-/**
- * Longer [text] typed out quickly (about a hundred letters a second) with a blinking underscore,
- * like an RPG text box. As with [RetroTypewriter] the rest already takes its place, so the lines
- * don't reflow while it types. Only what fits in [maxLines] is typed; the rest ends in "...".
- */
-@Composable
-fun RetroTypedText(
-    text: String,
-    style: TextStyle,
-    color: Color,
-    modifier: Modifier = Modifier,
-    maxLines: Int = 2,
-) {
-    // Enough for the lines that show; typing further would only run behind the "...".
-    val shown = remember(text) { text.replace(Regex("""\s+"""), " ").trim().take(400) }
-    var typed by remember(shown) { mutableIntStateOf(0) }
-    val blink = rememberBlink(400)
-    LaunchedEffect(shown) {
-        while (typed < shown.length) {
-            delay(30)
-            typed = (typed + 3).coerceAtMost(shown.length)
-        }
-    }
-    val done = typed >= shown.length
-    val annotated = buildAnnotatedString {
-        withStyle(SpanStyle(color = color)) { append(shown.take(typed)) }
-        if (!done) withStyle(SpanStyle(color = if (blink) color else Color.Transparent)) { append("_") }
-        withStyle(SpanStyle(color = Color.Transparent)) { append(shown.drop(typed)) }
-    }
-    Text(
-        annotated,
-        style = style,
-        maxLines = maxLines,
-        overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
-        modifier = modifier,
-    )
-}
-
 /** A row of segments filling up one by one and starting over, like a battery charging. */
 @Composable
 fun RetroSegments(modifier: Modifier = Modifier, segments: Int = 10) {
