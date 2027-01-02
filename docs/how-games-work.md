@@ -61,7 +61,7 @@ flowchart LR
   once, as the first disc, so the game keeps that file's path and everything saved with it.
 
 Folder names are matched ignoring upper and lower case, and most systems accept several names. The full list is in
-`data/Platforms.kt`. Some examples:
+`assets/systems/platforms.json`, which a `platforms.json` of your own can change (section 5). Some examples:
 
 | System | Folder names | File extensions |
 |---|---|---|
@@ -99,25 +99,43 @@ already in the library got their full names.
 
 - When Sunset starts.
 - When you return to it, if the last scan is more than 30 seconds old.
+- When you return to it after changing your own `emulators.json` or `platforms.json` (section 5).
 - When you add or remove a ROM folder, or restore a backup.
 - When you press `Settings > Rescan library`.
+
+Scans run through Android's WorkManager (`work/LibraryWork.kt`, `ScanWorker`), as one unique job: an automatic scan
+asked for while one runs is dropped, and one you asked for (or a change of folders) restarts it. So a scan finishes
+even if Android closes Sunset while a game runs; the next time Sunset is in front it shows the result. The artwork
+lookup (`ArtworkWorker`) works the same way and waits for a network connection.
 
 ---
 
 ## 2. Keeping the library up to date
 
-A scan doesn't rebuild the library. It compares what's on storage with the database, **by file path**
-(`data/LibraryRepository.kt`):
+A scan doesn't rebuild the library. It compares what's on storage with the database, **by file path**, and looks
+for games that moved (`LibraryRepository.plan`):
 
 ```mermaid
 flowchart TD
     SCAN["Files found on storage"] --> CMP{"Same path in<br/>the database?"}
-    CMP -->|"only on storage"| ADD["Added as a new game"]
     CMP -->|"in both"| KEEP["Kept, with your title, favorite,<br/>cover and collections"]
-    CMP -->|"only in the database"| GONE{"Folder<br/>readable?"}
+    CMP -->|"only on storage"| MOVED{"A game gone from its path<br/>with the same system and the<br/>same place or file name?"}
+    MOVED -->|"exactly one"| MOVE["That game moves to the new path<br/>and keeps everything"]
+    MOVED -->|"none, or several"| ADD["Added as a new game"]
+    CMP -->|"only in the database,<br/>not moved"| GONE{"Folder<br/>readable?"}
     GONE -->|yes| DEL["Removed from the library<br/>and from its collections"]
     GONE -->|"no, e.g. SD card out"| WAIT["Kept until the folder<br/>can be read again"]
 ```
+
+A game counts as moved when its file is gone and a new file fits it:
+
+1. the same system and the same path inside the system folder: `/storage/AAAA-1111/ROMs/psx/RPG/Game.chd` and
+   `/storage/BBBB-2222/ROMs/psx/RPG/Game.chd` (an SD card under a new name, once you add its ROM folder);
+2. otherwise the same system and the same file name: `psx/Game.chd` moved to `psx/RPG/Game.chd`.
+
+Each step only matches when exactly one game and one file fit, so two `Game.chd` in different folders are never
+guessed. A moved game keeps its row (`GameDao.setPath`): title, favorite, covers, play time, collections,
+descriptions and achievements stay. The scan's message counts them ("Library updated: 1 moved").
 
 ---
 
@@ -178,7 +196,7 @@ cover) shows up on screen right away.
 
 ```mermaid
 flowchart TD
-    DB[("Database<br/>games table")] -->|"every change"| ROOT["SunsetRoot:<br/>keep games-view entries"]
+    DB[("Database<br/>games table")] -->|"every change"| ROOT["GamesRoute:<br/>keep games-view entries"]
     ROOT --> STYLE{"Menu<br/>style"}
     STYLE -->|"Carousel or Tiles"| FILTER["GamesScreen:<br/>filter by the selected pill,<br/>then sort"]
     STYLE -->|Groups| GROUPS["GroupsScreen:<br/>filter by the selected pill,<br/>one sorted row per console"]
@@ -220,7 +238,7 @@ flowchart TD
 
 ## 5. Choosing the emulator
 
-The emulator isn't stored with the game. It's decided each time you press A (`MainViewModel.launchGame`):
+The emulator isn't stored with the game. It's decided each time you press A (`GameLauncher.launch`):
 
 ```mermaid
 flowchart TD
@@ -241,8 +259,8 @@ flowchart TD
 1. **Chosen for this game:** edit the game, then **Emulator**. It's only used while it's installed and suits the game's
    system.
 2. **Chosen for this system:** `Settings > Emulators`, then the system.
-3. **The system's preference list** in `data/Platforms.kt`: the first one that's installed wins. For PlayStation:
-   DuckStation, then RetroArch (64-bit), then RetroArch.
+3. **The system's preference list** (`emulators` in `assets/systems/platforms.json`): the first one that's installed
+   wins. For PlayStation: DuckStation, then RetroArch (64-bit), then RetroArch.
 
 Some emulators only start some of their system's files (`Emulator.accepts`). On Windows, Winlator takes the
 `.desktop` shortcuts and GameNative the `.steam` files, so each step above only counts emulators that can start the
@@ -256,11 +274,33 @@ More details:
 - **Settings only lets you choose installed emulators.** If you uninstall a chosen one later, launching shows an
   error until you pick another.
 - **How each emulator is started** (which app screen to open and how the game file is handed over) is defined in
-  `data/Emulators.kt`, following ES-DE's commands. Most emulators get a `content://` link to the file: through the
+  `assets/systems/emulators.json`, following ES-DE's commands. Most emulators get a `content://` link to the file: through the
   ROM folder's permission (`{safuri}`), or from Sunset's own file provider (`{provider}`, for Eden and Panda3DS).
   Android lets the emulator read that one file; links that travel in extras are added to the intent's clip data so
   the permission covers them too. A game whose ROM folder has no permission can't be started in those emulators, and
   Sunset says to add the folder again.
+
+### Changing the emulators and systems yourself
+
+The emulators and systems are data files in the app (`assets/systems/emulators.json` and `platforms.json`), read
+when Sunset starts by `data/Definitions.kt`. Files with the same names in `/storage/emulated/0/Sunset/` change them,
+so a launch can be fixed without a new build:
+
+- An entry is matched by its `id`. One Sunset knows changes only the fields it gives, and each replaces that field
+  whole: a `launch` the whole launch, a list (`emulators`, `extensions`) the whole list. One with a new `id` is
+  added (a new emulator, or a new system with its folders).
+- Keys are checked: a misspelled one (`"actvity"`) makes the entry wrong. A wrong new entry is left out; a built-in
+  entry your changes made wrong stays as built in. A system that lists an emulator nobody defines keeps the others.
+  `Settings > Emulator and system files` shows which files are used and every problem.
+- The files are read again when you come back to Sunset after they changed (their modification time), and the
+  library is scanned again, so new folder names or extensions count at once.
+- Peanuts Native and Recompa aren't in the files: their games are found by their own code (section 3).
+
+An emulator entry has `id`, `name`, `package`, `activity` (empty: Sunset only opens the emulator), `launch`
+(`action`, `categories`, `data`, `extras`, `boolExtras`, `intExtras`, `arrayExtras`, filled in with the templates
+`{path}`, `{safuri}`, `{provider}`...), and optionally `launchesFor`, `accepts`, `oldActivities` and `needsCore`. A
+system has `id`, `name`, `folders`, `extensions`, `emulators` (in preference order) and optionally `retroArchCore`,
+`screenScraperId`, `recomp` and `folderGames`. The built-in files show every field in use.
 
 ### What happens when you press A
 
@@ -268,16 +308,16 @@ More details:
 sequenceDiagram
     actor You
     participant Games as Games view
-    participant VM as MainViewModel
+    participant Launcher as GameLauncher
     participant Android
     participant Emu as Emulator
     You->>Games: Press A
     Note over Games: Launch animation, 0.3 s
-    Games->>VM: launchGame(game)
-    Note over VM: Pick the emulator
-    VM->>Android: Start the emulator with the game file
+    Games->>Launcher: launch(game)
+    Note over Launcher: Pick the emulator
+    Launcher->>Android: Start the emulator with the game file
     Android->>Emu: Open
-    Note over VM: Save "last played" for sorting
+    Note over Launcher: Save "last played" for sorting
     Emu-->>You: The game runs
 ```
 
@@ -290,8 +330,10 @@ the details go to `Settings > About > Copy debug info`.
 
 - **A misnamed folder hides its games.** Because the folder decides the console, a folder called `playstation1` (not
   in the list) is skipped instead of being guessed.
-- **Games are identified by their full path.** If the SD card shows up under a different path, or you rename a folder,
-  those games are removed and added again, and their edits, favorites, covers and collections are lost.
+- **A moved game is only found when the match is certain** (section 2). Renaming a game's file, moving it to another
+  system's folder, or moving two files with the same name at once makes them new games, and the old entries lose
+  their edits, favorites, covers and collections. Files aren't compared by content, which would mean reading every
+  game.
 - **Discs of one game in different formats** (`Disc 1.cue` and `Disc 2.chd`) are still listed apart, since only
   files with the same extension are taken for one game.
 - **Articles only move when they end the title.** `Legend of Zelda, The - Ocarina of Time` stays as it is.
@@ -304,19 +346,22 @@ the details go to `Settings > About > Copy debug info`.
 
 | Step | File |
 |---|---|
-| Systems, folder names, extensions, preference lists | `data/Platforms.kt` |
+| Systems, folder names, extensions, preference lists | `assets/systems/platforms.json`, `data/Platforms.kt` |
+| Emulators and how each is started | `assets/systems/emulators.json`, `data/Emulators.kt` |
+| Reading those files and the player's changes | `data/Definitions.kt` |
 | Scanning folders, multi-disc games and cleaning titles | `data/RomScanner.kt` |
 | Arcade games' full names | `data/ArcadeNames.kt`, `assets/arcade-names.tsv`, `tools/make-arcade-names.js` |
 | ES-DE's game lists and media | `data/EsDe.kt` |
 | Finding Peanuts Native's games | `data/PeanutsNative.kt` |
 | Finding Recompa's ports among the installed apps | `data/Recompa.kt`, `data/AppSync.kt` |
-| Comparing scans with the database | `data/LibraryRepository.kt` |
+| Comparing scans with the database, moved games | `data/LibraryRepository.kt` (`plan`) |
+| Scans and artwork lookups in the background | `work/LibraryWork.kt` |
 | The games table | `data/Game.kt`, `data/GameDao.kt` |
 | Filtering, pills and sorting | `ui/GamesScreen.kt` |
 | Tiles | `ui/TilesView.kt` |
 | Groups (one row per console, view menu) | `ui/GroupsScreen.kt` |
 | Covers | `data/ArtworkRepository.kt`, `ui/CoverImage.kt` |
-| Choosing the emulator | `MainViewModel.kt` (`launchGame`), `data/Emulators.kt` (`resolve`) |
+| Choosing the emulator | `data/GameLauncher.kt` (`launch`), `data/Emulators.kt` (`forGame`, `resolve`) |
 | Building the launch request | `data/EmulatorLauncher.kt` |
 
-All paths are under `app/src/main/kotlin/io/github/davidleonel/sunset/`.
+Kotlin paths are under `app/src/main/kotlin/io/github/davidleonel/sunset/`, `assets/` under `app/src/main/`.

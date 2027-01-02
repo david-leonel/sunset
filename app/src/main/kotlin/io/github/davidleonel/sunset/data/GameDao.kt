@@ -61,6 +61,10 @@ interface GameDao {
     @Query("UPDATE games SET title = :title WHERE id = :id")
     suspend fun setTitle(id: Long, title: String)
 
+    /** The game's file moved: the same row, with everything saved for it, now points at [path]. */
+    @Query("UPDATE games SET path = :path WHERE id = :id")
+    suspend fun setPath(id: Long, path: String)
+
     @Query("UPDATE games SET favorite = :favorite WHERE id = :id")
     suspend fun setFavorite(id: Long, favorite: Boolean)
 

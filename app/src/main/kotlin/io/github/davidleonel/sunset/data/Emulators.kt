@@ -45,8 +45,8 @@ data class GameFiles(val extensions: Set<String> = emptySet(), val folders: Bool
 }
 
 /**
- * How to start an emulator with a game. This is the file to edit when an emulator refuses to
- * launch a game or when you want to add another emulator.
+ * How to start an emulator with a game. The emulators are defined in
+ * `assets/systems/emulators.json`, which a file of the player's can change (see [Definitions]).
  *
  * The launches follow the commands ES-DE uses on Android (resources/systems/android/es_systems.xml
  * and es_find_rules.xml in its repository), which its team tests on devices. Sunset always starts
@@ -85,192 +85,22 @@ data class Emulator(
         launchesFor.firstOrNull { (files, _) -> files.matches(extension, isFolder) }?.second ?: launch
 }
 
+/** The emulators Sunset knows, as [Definitions] read them. */
 object Emulators {
-    private const val RETROARCH_ACTIVITY = "com.retroarch.browser.retroactivity.RetroActivityFuture"
-    private const val VIEW = Intent.ACTION_VIEW
+    private class Known(val all: List<Emulator>) {
+        val byId = all.associateBy { it.id }
+    }
 
-    private fun retroArch(id: String, name: String, packageName: String) = Emulator(
-        id = id,
-        name = name,
-        packageName = packageName,
-        activity = RETROARCH_ACTIVITY,
-        launch = Launch(
-            extras = listOf(
-                "ROM" to "{path}",
-                "LIBRETRO" to "{core}",
-                "CONFIGFILE" to "{config}",
-            ),
-        ),
-        needsCore = true,
-    )
+    @Volatile
+    private var known = Known(emptyList())
 
-    /** Azahar and the other Citra forks share Citra's activity and take the game as the data. */
-    private fun citra(id: String, name: String, packageName: String, activity: String = "org.citra.citra_emu.activities.EmulationActivity") =
-        Emulator(id, name, packageName, activity, Launch(action = null, data = "{safuri}"))
+    val all: List<Emulator> get() = known.all
 
-    private fun armsx2(id: String, name: String, packageName: String, oldActivities: List<String> = emptyList()) =
-        Emulator(id, name, packageName, "com.armsx2.MainActivity", Launch(VIEW, data = "{safuri}"), oldActivities = oldActivities)
+    fun install(list: List<Emulator>) {
+        known = Known(list)
+    }
 
-    private fun netherSx2(id: String, name: String, packageName: String) = Emulator(
-        id, name, packageName, "xyz.aethersx2.android.EmulationActivity",
-        Launch(extras = listOf("bootPath" to "{safuri}")),
-    )
-
-    private fun xenDroid(id: String, name: String, packageName: String) =
-        Emulator(id, name, packageName, "xendroid.compose.EmulatorHostActivity", Launch(action = null, data = "{safuri}"))
-
-    /** aPS3e takes a game folder as a path, a game id file as the folder aPS3e installed it to, and an ISO as a URI. */
-    private fun aps3e(id: String, name: String, packageName: String) = Emulator(
-        id, name, packageName, "aenu.aps3e.EmulatorActivity",
-        launch = Launch("aenu.intent.action.APS3E", extras = listOf("iso_uri" to "{safuri}")),
-        launchesFor = listOf(
-            GameFiles(folders = true) to Launch("aenu.intent.action.APS3E", extras = listOf("game_dir" to "{path}")),
-            GameFiles(setOf("ps3")) to Launch(
-                "aenu.intent.action.APS3E",
-                extras = listOf("game_dir" to "/storage/emulated/0/Android/data/{package}/files/aps3e/config/dev_hdd0/game/{content}"),
-            ),
-        ),
-    )
-
-    /** Winlator and its forks start the .desktop shortcuts their "Export for Frontend" writes. */
-    private val WINDOWS_SHORTCUTS = setOf("desktop")
-
-    private fun winlator(id: String, name: String, packageName: String, activity: String) = Emulator(
-        id, name, packageName, activity,
-        Launch(action = null, extras = listOf("shortcut_path" to "{path}")),
-        accepts = WINDOWS_SHORTCUTS,
-    )
-
-    /** GameHub Lite starts Steam games by their app id, the content of a .steam file. */
-    private fun gameHubLite(id: String, name: String, packageName: String) = Emulator(
-        id, name, packageName, "com.xj.landscape.launcher.ui.gamedetail.GameDetailActivity",
-        Launch(
-            "gamehub.lite.LAUNCH_GAME",
-            extras = listOf("steamAppId" to "{content}", "localGameId" to "{content}"),
-            boolExtras = listOf("autoStartGame" to true),
-        ),
-        accepts = setOf("steam"),
-    )
-
-    val all: List<Emulator> = listOf(
-        retroArch("retroarch64", "RetroArch (64-bit)", "com.retroarch.aarch64"),
-        retroArch("retroarch", "RetroArch", "com.retroarch"),
-        Emulator(
-            id = "dolphin",
-            name = "Dolphin",
-            packageName = "org.dolphinemu.dolphinemu",
-            activity = "org.dolphinemu.dolphinemu.ui.main.TvMainActivity",
-            launch = Launch(
-                categories = listOf(Intent.CATEGORY_LEANBACK_LAUNCHER),
-                extras = listOf("AutoStartFile" to "{safuri}"),
-            ),
-        ),
-        Emulator(
-            id = "eden",
-            name = "Eden",
-            packageName = "dev.eden.eden_emulator",
-            activity = "org.yuzu.yuzu_emu.activities.EmulationActivity",
-            launch = Launch("android.nfc.action.TECH_DISCOVERED", data = "{provider}"),
-        ),
-        Emulator("yuzu", "Yuzu", "org.yuzu.yuzu_emu", "org.yuzu.yuzu_emu.activities.EmulationActivity", Launch(VIEW, data = "{safuri}")),
-        Emulator("yuzuea", "Yuzu Early Access", "org.yuzu.yuzu_emu.ea", "org.yuzu.yuzu_emu.activities.EmulationActivity", Launch(VIEW, data = "{safuri}")),
-        Emulator("sudachi", "Sudachi", "org.sudachi.sudachi_emu", "org.sudachi.sudachi_emu.activities.EmulationActivity", Launch(VIEW, data = "{safuri}")),
-        Emulator(
-            "ppsspp", "PPSSPP", "org.ppsspp.ppsspp", "org.ppsspp.ppsspp.PpssppActivity",
-            Launch(VIEW, categories = listOf(Intent.CATEGORY_DEFAULT), data = "{safuri}"),
-        ),
-        Emulator(
-            "ppssppgold", "PPSSPP Gold", "org.ppsspp.ppssppgold", "org.ppsspp.ppsspp.PpssppActivity",
-            Launch(VIEW, categories = listOf(Intent.CATEGORY_DEFAULT), data = "{safuri}"),
-        ),
-        armsx2("armsx2", "ARMSX2", "com.armsx2"),
-        armsx2("armsx2play", "ARMSX2 (Play Store)", "come.nanodata.armsx2", oldActivities = listOf("kr.co.iefriends.pcsx2.MainActivity")),
-        armsx2("armsx2nightly", "ARMSX2 Nightly", "com.armsx2.nightly"),
-        Emulator(
-            "vita3k", "Vita3K", "org.vita3k.emulator", "org.vita3k.emulator.Emulator",
-            Launch(action = null, arrayExtras = listOf("AppStartParameters" to listOf("-r", "{content}"))),
-        ),
-        Emulator("hakux", "hakuX", "com.rfandango.haku_x", "com.rfandango.haku_x.LauncherActivity", Launch(VIEW, data = "{safuri}")),
-        Emulator("x1box", "X1 BOX", "com.izzy2lost.x1box", "com.izzy2lost.x1box.LauncherActivity", Launch(VIEW, data = "{safuri}")),
-        Emulator("xenra", "Xenra", "Ali.Xanite", "Ali.Xanite.LauncherActivity", Launch(action = null, data = "{safuri}")),
-        xenDroid("xendroidplus", "Xendroid Plus", "xendroid.compose.fork"),
-        xenDroid("xendroid", "Xendroid", "xendroid.compose"),
-        Emulator(
-            "ax360e", "aX360e", "aenu.ax360e", "aenu.ax360e.EmulatorActivity",
-            Launch("aenu.intent.action.AX360E", extras = listOf("game_uri" to "{safuri}")),
-        ),
-        Emulator(
-            "ax360efree", "aX360e (free)", "aenu.ax360e.free", "aenu.ax360e.EmulatorActivity",
-            Launch("aenu.intent.action.AX360E", extras = listOf("game_uri" to "{safuri}")),
-        ),
-        netherSx2("nethersx2", "NetherSX2 / AetherSX2", "xyz.aethersx2.android"),
-        netherSx2("nethersx2turnip", "NetherSX2 Turnip", "xyz.aethersx2.tturnip"),
-        netherSx2("nethersx2classic", "NetherSX2 Turnip Classic", "xyz.aethersx2.cturnip"),
-        Emulator(
-            "duckstation", "DuckStation", "com.github.stenzek.duckstation", "com.github.stenzek.duckstation.EmulationActivity",
-            Launch(action = null, extras = listOf("bootPath" to "{safuri}"), boolExtras = listOf("resumeState" to false)),
-        ),
-        Emulator(
-            "melonds", "melonDS", "me.magnum.melonds", "me.magnum.melonds.ui.emulator.EmulatorActivity",
-            Launch("me.magnum.melonds.LAUNCH_ROM", extras = listOf("uri" to "{safuri}")),
-        ),
-        Emulator("drastic", "DraStic", "com.dsemu.drastic", "com.dsemu.drastic.DraSticActivity", Launch(action = null, data = "{safuri}")),
-        Emulator("flycast", "Flycast", "com.flycast.emulator", "com.flycast.emulator.MainActivity", Launch(VIEW, data = "{safuri}")),
-        Emulator("redream", "Redream", "io.recompiled.redream", "io.recompiled.redream.MainActivity", Launch(VIEW, data = "{safuri}")),
-        // Peanuts Native and Banana Native share a launch alias for frontends, "<application id>.Launch".
-        // It has no intent filters on purpose and takes the game file's path in the extra "game"; a game
-        // that needs something first (a build, a key) opens the app on that game instead.
-        // Peanuts Native: peanuts-docs/players/LAUNCHERS.md. Banana Native: android/FRONTENDS.md.
-        Emulator(
-            "peanutsnative", "Peanuts Native", "dev.nxnative.android.peanuts", "dev.nxnative.android.peanuts.Launch",
-            Launch(extras = listOf("game" to "{path}")),
-        ),
-        Emulator(
-            "banananative", "Banana Native", "dev.bananative.android", "dev.bananative.android.Launch",
-            Launch(extras = listOf("game" to "{path}")),
-        ),
-        Emulator(
-            "mupen64plusfz", "Mupen64Plus FZ", "org.mupen64plusae.v3.fzurita", "paulscode.android.mupen64plusae.SplashActivity",
-            Launch(VIEW, data = "{safuri}"),
-        ),
-        // Nintendo 3DS.
-        citra("azahar", "Azahar", "org.azahar_emu.azahar"),
-        citra("lime3ds", "Lime3DS", "io.github.lime3ds.android"),
-        citra("azaharplus", "AzaharPlus", "io.github.azaharplus.android"),
-        citra("citra", "Citra", "org.citra.citra_emu"),
-        citra("mandarine", "Mandarine", "io.github.mandarine3ds.mandarine", "io.github.mandarine3ds.mandarine.activities.EmulationActivity"),
-        Emulator("panda3ds", "Panda3DS", "com.panda3ds.pandroid", "com.panda3ds.pandroid.app.MainActivity", Launch(action = null, data = "{provider}")),
-        // Wii U: Cemu's package was renamed once.
-        Emulator("cemu", "Cemu", "info.cemu.cemu", "info.cemu.cemu.emulation.EmulationActivity", Launch(action = null, data = "{safuri}")),
-        Emulator("cemuold", "Cemu (info.cemu.Cemu)", "info.cemu.Cemu", "info.cemu.Cemu.emulation.EmulationActivity", Launch(action = null, data = "{safuri}")),
-        // PlayStation 3. A game is a folder named "<game>.ps3", an ISO, or a "<game>.ps3" file that
-        // holds the id of a game installed in the emulator (BLUS30443).
-        aps3e("aps3epremium", "aPS3e Premium", "aenu.aps3e.premium"),
-        aps3e("aps3e", "aPS3e", "aenu.aps3e"),
-        Emulator(
-            "armsx3", "ARMSX3", "com.armsx3", "com.armsx2.Main",
-            launch = Launch(action = null, extras = listOf("path" to "{path}")),
-            launchesFor = listOf(GameFiles(setOf("ps3")) to Launch(VIEW, extras = listOf("title_id" to "{content}"))),
-        ),
-        Emulator("emucorec", "EmuCoreC", "com.sbro.emucorec", "com.sbro.emucorec.core.ps3.Emulator", Launch(action = null, extras = listOf("gamePath" to "{path}"))),
-        // Windows games, through Winlator's shortcuts or a store's app id.
-        winlator("winlator", "Winlator", "com.winlator", "com.winlator.XServerDisplayActivity"),
-        winlator("winlatorcmod", "Winlator Cmod", "com.winlator.cmod", "com.winlator.cmod.XServerDisplayActivity"),
-        winlator("winlatorvanilla", "Winlator Cmod (vanilla)", "com.winlator.vanilla", "com.winlator.cmod.XServerDisplayActivity"),
-        winlator("winlatorproot", "Winlator Cmod PRoot", "com.cmodded.winlator", "com.winlator.XServerDisplayActivity"),
-        winlator("winnative", "WinNative", "com.winnative.cmod", "com.winlator.cmod.runtime.display.XServerDisplayActivity"),
-        Emulator(
-            "gamenative", "GameNative", "app.gamenative", "app.gamenative.MainActivity",
-            Launch("app.gamenative.LAUNCH_GAME", extras = listOf("game_source" to "{store}"), intExtras = listOf("app_id" to "{content}")),
-            accepts = setOf("steam", "epic", "gog", "amazon", "pcgame"),
-        ),
-        gameHubLite("gamehublite", "GameHub Lite", "emuready.gamehub.lite"),
-        gameHubLite("gamehublite2", "GameHub Lite (gamehub.lite)", "gamehub.lite"),
-    )
-
-    private val byIdMap = all.associateBy { it.id }
-
-    fun byId(id: String): Emulator? = byIdMap[id]
+    fun byId(id: String): Emulator? = known.byId[id]
 
     /** Emulators that make sense for [platform], in preference order. */
     fun candidates(platform: Platform): List<Emulator> =

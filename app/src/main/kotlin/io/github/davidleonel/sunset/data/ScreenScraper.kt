@@ -58,7 +58,9 @@ class ScreenScraperClient(private val user: String?, private val password: Strin
     }
 
     suspend fun lookup(game: Game): ScrapedGame? = withContext(Dispatchers.IO) {
-        val system = SYSTEM_IDS[game.platformId]
+        // The system's id is in its definition (see Platforms). Banana Native (Switch 2) and
+        // Recompa's ports have none, so they are searched by name without a system.
+        val system = Platforms.byId(game.platformId)?.screenScraperId
         val file = game.path?.let(::File)?.takeIf { it.isFile && game.kind == GameKind.ROM }
         // By file first: exact, whatever the file is called. Only for files small enough to read quickly.
         if (file != null && file.length() in 1..MAX_HASHED_BYTES) {
@@ -240,18 +242,6 @@ class ScreenScraperClient(private val user: String?, private val password: Strin
         private val LANGUAGES = listOf("en", "us", "wor")
         private val REGIONS = listOf("us", "wor", "eu", "ss", "uk", "jp")
         private val CREDENTIAL_KEYS = setOf("devid", "devpassword", "softname", "ssid", "sspassword")
-
-        /** ScreenScraper's system ids for Sunset's platforms (from Skyscraper's platforms_idmap.csv). */
-        private val SYSTEM_IDS = mapOf(
-            "nes" to 3, "snes" to 4, "n64" to 14, "gb" to 9, "gbc" to 10, "gba" to 12, "nds" to 15,
-            "gc" to 13, "wii" to 16, "switch" to 225, "psx" to 57, "ps2" to 58, "psvita" to 62, "psp" to 61,
-            "genesis" to 1, "mastersystem" to 2, "gamegear" to 21, "saturn" to 22, "dreamcast" to 23,
-            "pcengine" to 31, "neogeo" to 142, "arcade" to 75, "xbox" to 32, "xbox360" to 33, "atari2600" to 26,
-            "n3ds" to 17, "wiiu" to 18, "ps3" to 59, "windows" to 138,
-            // Peanuts Native builds Switch games. Banana Native (Switch 2) and Recompa's ports are
-            // searched by name without a system.
-            PeanutsNative.PLATFORM_ID to 225,
-        )
 
         /** Removes the credentials ScreenScraper puts in its media URLs, so they can be stored safely. */
         fun withoutCredentials(url: String): String {

@@ -21,16 +21,18 @@ import io.github.davidleonel.sunset.ui.LocalAnimations
 import io.github.davidleonel.sunset.ui.LocalLaunchStage
 import io.github.davidleonel.sunset.ui.SunsetRoot
 import io.github.davidleonel.sunset.ui.SunsetTheme
+import io.github.davidleonel.sunset.viewmodel.RootViewModel
 
 class MainActivity : ComponentActivity() {
-    private val vm: MainViewModel by viewModels()
+    private val vm: RootViewModel by viewModels()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
         setContent {
-            val theme by vm.appTheme.collectAsStateWithLifecycle()
-            val animations by vm.animateBackground.collectAsStateWithLifecycle()
+            val settings by vm.settings.collectAsStateWithLifecycle()
+            val theme = settings.appTheme
+            val animations = settings.animateBackground
             // The Retro theme is always light (butter yellow), so the status bar needs dark icons even in dark mode.
             LaunchedEffect(theme) {
                 Feedback.retro = theme == AppTheme.RETRO

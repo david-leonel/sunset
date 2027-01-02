@@ -13,9 +13,10 @@ GitLab master branch).
   artwork from SteamGridDB, animated backgrounds, and backup and restore.
 - Stack: **Kotlin + Jetpack Compose + Material 3 + Room**. About 290 KB of Kotlin in 42 files; roughly two thirds of
   it is UI.
-- **The language and UI toolkit are the right choice** for an Android launcher (section 6). The weak points are the
-  architecture (one ViewModel, settings spread over many files) and, most of all, the **emulator launch data**, which
-  differs from ES-DE's tested commands for most standalone emulators (section 5.3).
+- **The language and UI toolkit are the right choice** for an Android launcher (section 6). The emulator launches now
+  follow ES-DE's tested commands (5.3) and are data files a player can correct (4.5.1); the state is split into one
+  view model per screen over a shared `AppGraph` (4.1). What is still weak: few tests beyond the data layer, the
+  UI re-filtering the whole library on every change, and launches nobody has tried on the Odin yet (5.2).
 
 ---
 
@@ -26,12 +27,15 @@ GitLab master branch).
 | Language | Kotlin (JVM target 17), built-in Kotlin support of AGP 9 | 2.5.0 |
 | Build | Gradle, Android Gradle Plugin, KSP | Gradle 9.9.4, AGP 9.5.3, KSP 2.3.16 |
 | UI | Jetpack Compose, Material 3, Material Icons core | Compose BOM 2026.12.00 |
-| State | AndroidViewModel + Kotlin `StateFlow` | lifecycle 2.11.1 |
-| Database | Room (SQLite): games, collections, collection entries, game details; schemas exported to `app/schemas` | 2.8.5, schema version 5 |
-| Settings | `SharedPreferences` (lists stored as JSON strings) | - |
+| State | One `AndroidViewModel` per screen over a shared `AppGraph`, Kotlin `StateFlow` | lifecycle 2.11.1 |
+| Background work | WorkManager (`CoroutineWorker`): ROM scans, artwork lookups | 2.12.0 |
+| Database | Room (SQLite): games, collections, collection entries, game details, RetroAchievements matches; schemas exported to `app/schemas` | 2.8.5, schema version 7 |
+| Settings | `SharedPreferences` (lists stored as JSON strings) behind `SettingsStore`, one `StateFlow<Settings>` | - |
+| Emulator and system data | JSON in `assets/systems`, read with kotlinx.serialization, changeable by the player's files | 1.13.0 |
 | Networking | `HttpURLConnection` + `org.json` (hand-written client) | - |
 | Images | Hand-written `LruCache` caches + `BitmapFactory`; Coil only in the artwork picker | Coil 3.7.0 |
 | Android SDK | minSdk 26 (Android 8), targetSdk 37, compileSdk 37.2 | - |
+| Tests and CI | JUnit 4 on the JVM (`gradlew testDebugUnitTest`), GitHub Actions (`.github/workflows/build.yml`) | 4.13.2 |
 
 All versions are in `gradle/libs.versions.toml`.
 
@@ -41,31 +45,49 @@ All versions are in `gradle/libs.versions.toml`.
 
 ```
 app/src/main/kotlin/io/github/davidleonel/sunset/
-  SunsetApplication.kt     App object: lazy Room database + Prefs, sounds
+  SunsetApplication.kt     App object: lazy Room database + Prefs, the AppGraph; reads the emulator and system files, sounds
+  AppGraph.kt              What the screens and workers share, made once per process: stores, repositories, app-wide flows
   MainActivity.kt          The only real Activity (LAUNCHER + HOME). Maps gamepad A/B to confirm/back
   PinShortcutActivity.kt   Accepts "pin shortcut" requests from other apps while Sunset is the home app
-  MainViewModel.kt         All app state and actions (~700 lines): scan, launch, artwork, settings, backup
+
+  viewmodel/
+    RootViewModel.kt       The window: settings, library, messages, Home presses, launches
+    GamesViewModel.kt      The games view (every menu style): library, details, pictures, achievements, edits
+    AppsViewModel.kt       The Apps page
+    SetupViewModel.kt      The first-run setup
+    SettingsViewModel.kt   Settings
+
+  work/
+    LibraryWork.kt         WorkManager jobs: ScanWorker (ROM scan) and ArtworkWorker (SteamGridDB), their progress and messages
 
   data/
     Game.kt, GameDao.kt, AppDatabase.kt   Room entity, queries, database (with its migrations)
     GameCollection.kt, CollectionDao.kt   User collections: tables and queries
     Prefs.kt               Every setting (SharedPreferences), backup export/import of settings
-    Platforms.kt           29 systems: folder names, extensions, folder games, emulator preference order, RetroArch core
-    Emulators.kt           51 emulator definitions, after ES-DE's: package, activity, a Launch (action, categories,
-                           data and typed extras) and per-file launches, the files each accepts
+    Settings.kt            Settings (every setting as one value) and SettingsStore (its StateFlow, kept in step with Prefs)
+    SettingsActions.kt     What Settings and the setup change: folders, accounts, ES-DE folder, backup, debug info
+    LibraryActions.kt      Edits from the games view and the Apps page: titles, favorites, dock, collections, covers
+    GameLauncher.kt        Starts a game or app (picks the emulator) and ends its play session
+    GameInfoSource.kt      Details, videos, pictures and manuals: ES-DE's first, then ScreenScraper's
+    DeviceState.kt         All files access, default home app, installed emulators, as one StateFlow
+    Messages.kt            The snackbar messages, from anywhere (workers included)
+    Definitions.kt         Reads assets/systems/*.json and the player's files in /storage/emulated/0/Sunset, merges them
+    Platforms.kt           The systems (30 from platforms.json, plus Peanuts Native and Recompa built in): lookups
+    Emulators.kt           The emulators (51 from emulators.json), after ES-DE's: package, activity, a Launch (action,
+                           categories, data and typed extras) and per-file launches, the files each accepts; forGame, resolve
     EmulatorLauncher.kt    Fills the templates ({safuri}, {provider}, {content}...), shares content:// URIs, builds the Intent
     RomScanner.kt          Walks platform folders; playlists, cue sheets and first discs; cleans file names into titles
     ArcadeNames.kt         Full names of arcade games by MAME short name, read from assets/arcade-names.tsv
     EsDe.kt                ES-DE's game lists and downloaded media, read in place: details, pictures, videos, manuals
     PeanutsNative.kt       Finds Peanuts Native's .nutshell entries (its games, shown under Recomps)
     Recompa.kt             Tells which installed apps are Recompa's ports (installer + its catalog, cached daily)
-    LibraryRepository.kt   Diffs scan results against the database
+    LibraryRepository.kt   Diffs scan results against the database (plan), keeping games whose file moved
     AppSync.kt             Keeps installed apps / shortcuts in step with the database; Recompa's ports go to the games view
     SteamGridDb.kt         Minimal SteamGridDB API v2 client
     ArtworkRepository.kt   Automatic and manual cover / hero image download and storage
     Backup.kt              ZIP backup (backup.json + artwork files) and restore
     StorageAccess.kt       "All files access" check, folder-picker URI to real path
-    HomeApp.kt             "Is Sunset the default home app?"
+    HomeApp.kt             "Is Sunset the default home app?" (the HOME role), and the RoleManager dialog to become it
     SystemStatus.kt        Battery, Wi-Fi, mobile, Bluetooth, airplane, Do not disturb and VPN, read without permission prompts
     SystemControls.kt      What the status panel changes (volume, brightness, Do not disturb) and Android's pages for the rest
     SunsetNotifications.kt Notification listener for the status panel (once the user allows notification access)
@@ -80,7 +102,8 @@ GameDetails.kt         game_details table (description, facts, video URL) and it
 GameDetailsRepository.kt  On-demand lookups and video downloads, one request at a time, 1 GB video cache
 
   ui/
-    SunsetRoot.kt          Screen switcher, collects all state, launch animation, cold-start curtain
+    SunsetRoot.kt          The window: screen switcher, background, launch animation, cold-start curtain, messages
+    Routes.kt              GamesRoute, AppsRoute, SetupRoute, SettingsRoute: each reads its view model, feeds its screen
     GamesScreen.kt         Main view: platform pills, carousel, gamepad handling, hint bar, edit dialog wiring
     TilesView.kt           Tile-row layout
     GroupsScreen.kt        Groups menu style: sticky top bar with the view menu, one row per console
@@ -112,6 +135,12 @@ ManualViewer.kt        A game's PDF manual over the screen (PdfRenderer), with M
 DetailsActions.kt      Hands the details, videos and pictures (ES-DE's, then ScreenScraper's) to the screens
 RetroBackground.kt     Retro versions of the drawn backgrounds (dithered sky, pixel waves, pixel desktop)
     AppsIcon.kt, ArtworkActions.kt   Icon vector, action bundle for dialogs
+
+app/src/main/assets/systems/
+  emulators.json, platforms.json   The emulators and systems (4.5.1)
+
+app/src/test/kotlin/io/github/davidleonel/sunset/data/
+  DefinitionsTest, EmulatorsTest, EsDeTest, LibraryPlanTest, RomScannerTest   JVM unit tests (TestDefinitions loads the JSON)
 ```
 
 ---
@@ -120,19 +149,40 @@ RetroBackground.kt     Retro versions of the drawn backgrounds (dithered sky, pi
 
 ### 4.1 Startup and lifecycle
 
-1. `SunsetApplication` creates the Room database (`sunset.db`) and `Prefs` lazily, and starts `Feedback`, which
-   writes its sounds to `cacheDir/sfx` once. No launch sends a `file://` URI any more (4.5), so Android's StrictMode
-   default stays in place.
+1. `SunsetApplication` reads the emulator and system files (`Definitions.load`, 4.5.1), creates the Room database
+   (`sunset.db`), `Prefs` and the `AppGraph` lazily, and starts `Feedback`, which writes its sounds to
+   `cacheDir/sfx` once. No launch sends a `file://` URI any more (4.5), so Android's StrictMode default stays in
+   place.
 2. `MainActivity` is `singleTask` and registered for both `LAUNCHER` and `HOME`, so it can be the device's home
    screen. It renders `SunsetTheme { SunsetRoot() }`.
-3. `MainViewModel` starts four jobs on creation: refresh system state (file permission, default-home status, which
-   emulators are installed), scan ROMs, sync installed apps, and fetch missing artwork.
-4. Every time the launcher comes back to the foreground (`ON_RESUME`) it repeats those, but only rescans ROMs if the
-   last scan is older than 30 seconds. It first ends the play session of the game it started, if any (4.5).
+3. The first time the screens show, `AppGraph.start` refreshes the device state (file permission, default-home
+   status, which emulators are installed), reads ES-DE's folder, queues a ROM scan, syncs installed apps and queues
+   the artwork lookup. Scans and lookups are WorkManager jobs (4.3.1).
+4. Every time the launcher comes back to the foreground (`ON_RESUME`, `AppGraph.onResume`) it repeats those, but only
+   rescans ROMs if the last scan is older than 30 seconds, or at once if the player's emulator and system files
+   changed. It first ends the play session of the game it started, if any (4.5).
 5. `MainActivity` is `singleTask`, so pressing Home while Sunset is the home app calls `onNewIntent` with
-   `CATEGORY_HOME`. That increments `MainViewModel.homePresses`; `SunsetRoot` goes back to the games view on it and
+   `CATEGORY_HOME`. That increments `AppGraph.homePresses`; `SunsetRoot` goes back to the games view on it and
    the games screens close their overlays (menus, search, game info, manual, status panel, dialogs). A count
    rather than an event, so a press that arrives while the screens aren't collecting is still seen.
+
+**Who holds what.** `AppGraph` (made by hand, one per process, owned by the Application) holds the stores
+(`SettingsStore`, `DeviceState`, `Messages`), the repositories and the app-wide flows (the library, collections,
+RetroAchievements matches, ES-DE's state, the definitions, Home presses). Work that has to finish when a screen goes
+runs in its `scope`, which lives as long as the process. Each screen has a thin `AndroidViewModel` (`viewmodel/`)
+that exposes the flows it needs and forwards its actions to the graph: `RootViewModel` for the window,
+`GamesViewModel`, `AppsViewModel`, `SetupViewModel` and `SettingsViewModel`. The actions are grouped by subject
+(`LibraryActions`, `SettingsActions`, `GameLauncher`, `GameInfoSource`), so two screens that do the same thing (the
+games view's and the Apps page's app menu) call the same code. `ui/Routes.kt` has one route per screen: it collects
+its view model's flows, sets up the Android result launchers (folder picker, backup files, the home role dialog) and
+passes plain values to the screen composable, which knows nothing of view models.
+
+**Settings.** `SettingsStore` reads every preference into one immutable `Settings` and exposes it as a
+`StateFlow<Settings>`. Changes go through `settings.update { ... }` (the `Prefs` setters), and a
+`SharedPreferences` change listener reads them again whatever wrote them, so a restored backup shows at once
+without a reload. Adding a setting now takes a `Prefs` property, a `Settings` field and its line in `read()`, then
+the screen that shows it. Jetpack DataStore was not used: the backup's export and import are built on
+`SharedPreferences`, and the store gives the same single flow.
 
 ### 4.2 Data model
 
@@ -157,7 +207,7 @@ Two tables hang off a game and go with it (foreign key, cascade): `game_details`
 Collections use two more tables: `collections` (id, unique name, created time) and `collection_entries` (collection id,
 game id, added time). A game can be in any number of collections. Both foreign keys cascade, so deleting a collection
 or a game (for example when its file disappears and the library is rescanned) removes its entries, never other games.
-`MainViewModel.collections` combines both tables into a list of `CollectionInfo` (name plus game ids).
+`AppGraph.collections` combines both tables into a list of `CollectionInfo` (name plus game ids).
 
 Settings live in `SharedPreferences` through `Prefs`: ROM folders (JSON list of path + folder-picker URI), API key,
 all toggles and enums, dock order (JSON list of ids), per-platform emulator choice (`emu_<platform>`), and the
@@ -168,7 +218,7 @@ all toggles and enums, dock order (JSON list of ids), per-platform emulator choi
 `LibraryRepository.syncRoms()` runs `RomScanner.scan()` on each ROM folder:
 
 - It looks one level down for folders whose name matches a platform (`psx`, `ps1`, `gc`, `snes`, ... see
-  `Platforms.kt`). Unknown folders are ignored.
+  `platforms.json`, 4.5.1). Unknown folders are ignored.
 - Inside each, `gamesIn()` walks up to 3 levels deep and keeps files whose extension belongs to that platform, and
   folders that are one game (`Platform.folderGames`: PS3's `<game>.ps3`), which it doesn't enter.
 - A game of several files is listed once: the files an `.m3u` lists are dropped, so are the tracks of a `.cue` or
@@ -178,15 +228,43 @@ all toggles and enums, dock order (JSON list of ids), per-platform emulator choi
   (`"Legend of Zelda, The"` becomes `"The Legend of Zelda"`). Arcade and Neo Geo files get MAME's full name instead
   (`ArcadeNames`, which reads through the 2 MB `assets/arcade-names.tsv` once per scan for the names it needs,
   without keeping it): the part before " / ", without the version and region.
-- The result is diffed against the database by path: new files are inserted, vanished files are deleted, and existing
-  rows are left alone so edits survive. A row whose title is still `cleanTitle(file name)` takes the scanner's title
-  when that differs (how existing arcade rows got their names); an edited title stays. A folder that can't be read (SD
-  card removed) returns `null`, and its games are kept instead of deleted.
+- The result is diffed against the database by path (`LibraryRepository.plan`, a pure function): new files are
+  inserted, vanished files are deleted, and existing rows are left alone so edits survive. A row whose title is
+  still `cleanTitle` of its old or new file name takes the scanner's title when that differs (how existing arcade
+  rows got their names); an edited title stays. A folder that can't be read (SD card removed) returns `null`, and its
+  games are kept instead of deleted.
+- **Moved games.** Before that, a game gone from its path is matched with a new file of the same platform: first by
+  its place inside the system folder (`RomScanner.placeOf`, the same one ES-DE's media use: `psx/RPG/Game.chd`, so
+  an SD card under a new volume name matches), then by file name (a file moved into a subfolder). Each step only
+  matches when exactly one game and one file share the key; ambiguous ones stay a removal plus an addition.
+  `GameDao.setPath` moves the row, so its id, and with it the collections, details, RetroAchievements match, play
+  time and covers, stay. No schema change was needed. File hashes were left out: reading every game on each scan
+  would be too slow on a handheld. The result counts `moved` next to `added` and `removed`.
 - `RomScannerTest` (JVM unit tests on temporary folders) covers playlists, cue and gdi sheets, first discs, PS3
-  folders and the titles.
+  folders, the titles and `placeOf`. `LibraryPlanTest` covers the plan: a card under a new name, a move into a
+  subfolder, the place winning over the name, ambiguous matches, another system, a card that is out, and titles.
 
 It uses `java.io.File` with "All files access" (`MANAGE_EXTERNAL_STORAGE`). This is fast and is what ES-DE and similar
 frontends also rely on.
+
+### 4.3.1 Background work
+
+Scans and SteamGridDB lookups run as WorkManager jobs (`work/LibraryWork.kt`), so a scan or a long artwork run
+finishes even when Android ends the launcher behind a heavy game; WorkManager starts the process again for it
+if needed.
+
+- Each is unique work: `"scan"` (`ScanWorker`) and `"artwork"` (`ArtworkWorker`, only with a network connection).
+  An automatic request while one is queued or running is dropped (`KEEP`); one the player asked for, a change of ROM
+  folders or of the definitions, a restored backup, a retry of every game or a cover shape change replaces it
+  (`REPLACE`).
+- The workers take what they need from `AppGraph` (reached through the Application), so they use the same
+  repositories as the screens. `ScanWorker` runs `syncRoms`, then ES-DE's pictures, then queues the artwork lookup if
+  games were added. `ArtworkWorker` reports its progress (`setProgress`), which `LibraryWork.artworkStatus` turns into
+  "Fetching artwork 3/20".
+- `LibraryWork.scanning` and `artworkStatus` come from `getWorkInfosForUniqueWorkFlow`. The results ("Library
+  updated: 2 added, 1 moved", "Artwork found for 5 of 8 games", errors) are said only for requests made by this
+  process (`watched`), so a job that finished while the process was gone doesn't speak up later.
+- The 30-second limit between automatic scans is kept in `LibraryWork.lastScan`.
 
 ### 4.4 Apps and shortcuts
 
@@ -199,12 +277,12 @@ frontends also rely on.
 ### 4.5 Launching a game
 
 1. The user presses A (or taps the centered card). `SunsetRoot.launchWithAnimation` shows the black circle-reveal
-   overlay, waits 300 ms, then calls `MainViewModel.launchGame`.
+   overlay, waits 300 ms, then calls `GameLauncher.launch` (through `RootViewModel`).
 2. Apps and shortcuts are started directly. For ROMs `Emulators.forGame` chooses the emulator in this order, counting
    only emulators that accept the game's file (`Emulator.accepts`: Winlator `.desktop`, GameNative `.steam`...):
    1. the per-game emulator, if installed and valid for the platform,
    2. the user's per-platform choice,
-   3. the first installed emulator in the platform's preference list (`Platforms.kt`).
+   3. the first installed emulator in the platform's preference list (`emulators` in `platforms.json`).
 3. The ROM folder that contains the game is found (longest matching prefix), to get its folder-picker (SAF tree) URI.
 4. `EmulatorLauncher.buildIntent` takes the emulator's `Launch` for the file (`launchesFor` picks another one for a
    game folder or a kind of file: aPS3e has three) and fills its templates, working out only those it uses:
@@ -236,6 +314,28 @@ frontends also rely on.
    A different boot count drops the session, and so does anything under 30 seconds. `GameDao.addPlayTime` adds it
    to the game's row. Apps and shortcuts started from Sunset are timed the same way.
 
+### 4.5.1 Emulator and system definitions
+
+- The 51 emulators and 30 systems are JSON in `assets/systems/emulators.json` and `platforms.json`. `Definitions`
+  reads them at start-up (`SunsetApplication.onCreate`, before any lookup, also when WorkManager starts the process
+  for a job) and installs them in `Emulators` and `Platforms`, which keep their lookups (`byId`, `byFolder`,
+  `forGame`, `resolve`). Peanuts Native and Recompa stay built into `Platforms.BUILT_IN`: their games are found by
+  their own code, not by a folder. ScreenScraper's system ids moved into the file (`screenScraperId`).
+- The player's `emulators.json` and `platforms.json` in `/storage/emulated/0/Sunset` are merged by `id`, field by
+  field (`JsonObject(builtIn + change)`, so a given field replaces that field whole, `launch` included); a new id
+  adds an entry. `ignoreUnknownKeys` is off, so a misspelled key makes an entry wrong instead of being ignored. A
+  file that isn't valid JSON is left out; a wrong new entry is left out; a built-in entry that a change made wrong
+  stays as built in. A system's emulators that nobody defines are dropped from its list. Each problem goes to
+  `DefinitionsState.problems`, which `Settings > Emulator and system files` lists (with the files in use) and the
+  debug log records.
+- `AppGraph.onResume` calls `Definitions.reloadIfChanged`, which compares the files' modification times with the
+  last read; if they changed it reads everything again, refreshes the installed emulators and restarts the scan,
+  so a new folder name or extension counts at once.
+- The JSON shapes are `EmulatorJson` (its package under the key `"package"`), `LaunchJson`, `FileLaunchJson` and
+  `PlatformJson`, with the template placeholders of 4.5. `DefinitionsTest` checks that the built-in files parse
+  without problems and have every system's emulators, the merge, and the handling of broken files and entries;
+  `TestDefinitions` loads the same files for the other tests.
+
 ### 4.6 Artwork
 
 - Needs the user's free SteamGridDB API key. The key is checked with a test search before it is saved.
@@ -256,7 +356,7 @@ frontends also rely on.
 
 - Shown in the Retro theme's Groups style (and in both themes' game info) when ES-DE's folder has data, or when the
   build has Sunset's developer credentials (`BuildConfig.SS_DEV_ID`, from `local.properties`) and the user entered
-  their ScreenScraper account. `SunsetRoot` then hands `DetailsActions` to the screens.
+  their ScreenScraper account. `GamesRoute` then hands `DetailsActions` to the screens.
 - **ES-DE** (`EsDe`, read in place): the folder is `Prefs.esDeFolder` (null: `/storage/emulated/0/ES-DE`; `off`), in
   use when it has `gamelists` or `downloaded_media`. A game's place is its system folder's name and its path inside it
   (the nearest parent whose name is one of the platform's folders). `details` reads
@@ -264,13 +364,13 @@ frontends also rely on.
   parsers refuse), keeps the last 4 lists and reads one again when its file changes; entries with nothing to show are
   dropped. Media are found through an index per system and type (`covers`, `backcovers`, `physicalmedia`, `fanart`,
   `screenshots`, `videos`, `manuals`), keyed by the path without extension, listed again when the folder changes or
-  after 5 minutes. `MainViewModel.gameDetails` asks ES-DE first (`DetailsResult.source` = `ESDE`, so the notes name
+  after 5 minutes. `GameInfoSource.details` asks ES-DE first (`DetailsResult.source` = `ESDE`, so the notes name
   it), then ScreenScraper; video, back cover, disc and manual likewise, so ES-DE's media work for games ScreenScraper
   found too. `EsDe.media` remembers what it found for `cachedMedia`. Changing the folder drops the pictures taken
   from the old one. `EsDeTest` covers the game list reader.
 - **On demand:** 700 ms after a game gets the focus, `GameDetailsRepository.details` returns the saved row from
   `game_details`, or looks the game up. The year, genre and players show after the title in the bottom info bar.
-  Moving on drops them at once; a running lookup finishes in the ViewModel's scope and is saved. The description and
+  Moving on drops them at once; a running lookup finishes in `AppGraph.scope` and is saved. The description and
   the video are only in the game info: when it opens, `video` returns ES-DE's file, the cached one
   (`cacheDir/videos/<id>.mp4`) or downloads it, and `RetroTv` (Modern: `GameVideo`) plays it in the case's place
   once the player asks for it (R1). Nothing plays in the carousel.
@@ -309,8 +409,8 @@ frontends also rely on.
   never match. The result goes to `ra_games` with `matchedBy` ("hash" / "title"); misses are retried after a week.
   A rename deletes the row unless it was matched by hash.
 - **Progress:** `API_GetGameInfoAndUserProgress`, kept in memory for 30 minutes and dropped for a game when its
-  play session ends. The counts are also saved in `ra_games`, which `MainViewModel.raGames` observes for the
-  bottom info bar. Lookups are shared per game and run one at a time in the ViewModel's scope; a refused key
+  play session ends. The counts are also saved in `ra_games`, which `AppGraph.raGames` observes for the
+  bottom info bar. Lookups are shared per game and run one at a time in `AppGraph.scope`; a refused key
   blocks them until the account changes, anything else makes that game wait a minute.
 - Groups reads a game's progress 1.2 s after it gets the focus; the game info reads it when it opens.
   `AchievementsActions` is null until the user signs in, which hides the tab and the count.
@@ -335,8 +435,9 @@ frontends also rely on.
 ### 4.7 Screens and navigation
 
 - One Activity. `SunsetRoot` holds a `Screen` enum (`Games`, `Apps`, `Settings`, `Setup`) and cross-fades between
-  them. It collects about 25 `StateFlow`s from the ViewModel and passes them down as parameters (`SettingsScreen` takes
-  about 50).
+  them, each through its route (4.1), which collects its own view model's flows and passes them to the screen as
+  parameters (`SettingsScreen` still takes about 50). Navigation Compose wasn't added: four screens in a `when`
+  need no back stack.
 - Back never closes the app (it is a home screen); it returns to the games view.
 - **Games view:** platform pills (All, Favorites, each collection with games in the view, each detected system, Apps),
   sort order (recent, A-Z, added), and one of three layouts:
@@ -385,7 +486,13 @@ frontends also rely on.
   online / pick local image / remove, move back to Apps, uninstall. While a collection's pill is selected, the dialog
   offers "Remove from <collection>" and leaves that collection out of the tick-box list.
 - **Settings:** library folders, permission, rescan, collections (create, rename, delete), artwork key, home app, hidden apps, background, display and
-  controls, per-platform emulators, emulator status, backup, setup again, debug info.
+  controls, per-platform emulators, emulator status, the emulator and system files in use and their problems (4.5.1),
+  backup, setup again, debug info.
+- **Home app:** `HomeApp.isDefault` asks `RoleManager.isRoleHeld(ROLE_HOME)` on Android 10 and up (resolving the
+  HOME intent said yes while another launcher held the role), and the preferred HOME activity before that. While
+  Sunset isn't the home app, the Settings entry starts `RoleManager.createRequestRoleIntent(ROLE_HOME)`, Android's
+  "Set Sunset as your default home app?" dialog; once it is, the entry opens `ACTION_HOME_SETTINGS`. Both go through
+  `StartActivityForResult`, and the result refreshes the device state, so the entry's text changes at once.
 - **Setup wizard:** up to 14 pages with live previews. Choices are saved immediately, so "Skip" keeps them.
 
 ### 4.8 Gamepad input
@@ -485,7 +592,8 @@ frontends also rely on.
   "tried" lists, every library row with its play time, and every collection with its game ids) and the artwork
   files. ScreenScraper details and RetroAchievements matches aren't in it; they are looked up again.
 - Restore replaces settings, then replaces the library and collections inside a database transaction (entries that
-  point at a missing game or collection are skipped), and deletes artwork the backup doesn't use. ZIP entry names are reduced to plain file names, so a crafted ZIP can't write elsewhere.
+  point at a missing game or collection are skipped), and deletes artwork the backup doesn't use. The restored
+  settings show at once through `SettingsStore`'s change listener, and a scan restarts. ZIP entry names are reduced to plain file names, so a crafted ZIP can't write elsewhere.
 - Folder permissions can't be backed up (Android ties them to the install), so ROM folders must be picked again after a
   reinstall.
 
@@ -497,7 +605,8 @@ frontends also rely on.
 
 - Clear, well-commented code.
 - Offline-first: covers stored locally, the database is the source of truth.
-- Defensive scanning: an unmounted SD card doesn't wipe the library.
+- Defensive scanning: an unmounted SD card doesn't wipe the library, and a card under a new name or a moved file
+  keeps its games.
 - Handheld-aware performance: one-time CPU blur, a cover cache that survives memory pressure, the cold-start curtain,
   an option to stop background animation.
 - Security basics are right: API key excluded from backups, ZIP path traversal blocked, `allowBackup=false`.
@@ -511,22 +620,22 @@ frontends also rely on.
 |---|---|---|
 | H1 | ~~Emulator launch data differs from ES-DE~~ Done: the launches follow ES-DE's (5.3), handing `content://` URIs with a read grant. Still to do: try them with the real emulators on the Odin. On the test emulator, the SAF and FileProvider grants were checked with Android's HTML viewer standing in for an emulator (the grant appears in `dumpsys activity permissions`), and the Winlator there is a stub without `XServerDisplayActivity`. | This decides whether games start at all. |
 | H2 | ~~StrictMode VM policy wiped to allow `file://` URIs~~ Done: no launch sends `file://` any more, and the workaround is gone. | |
-| H3 | Emulator and platform definitions are Kotlin code. | Every launch fix needs a rebuild and reinstall. ES-DE keeps the same information in data files. |
+| H3 | ~~Emulator and platform definitions are Kotlin code~~ Done: JSON in `assets/systems`, changeable by the player's files in `/storage/emulated/0/Sunset` (4.5.1). A "test launch / show intent" screen is still to do. | |
 
 **Medium**
 
 | # | Problem | Why it matters |
 |---|---|---|
-| M1 | Adding one setting touches about six places (`Prefs`, ViewModel state, setter, `reloadFromPrefs`, `SunsetRoot`, `SettingsScreen`, usually `SetupScreen`). | Slow to extend, easy to miss a spot. |
-| M2 | One ViewModel for the whole app (~700 lines). | Hard to test and reason about as features grow. |
+| M1 | ~~Adding one setting touches about six places~~ Done: one `Settings` value from `SettingsStore` (4.1). A setting is now a `Prefs` property, a `Settings` field and the screen that shows it. | |
+| M2 | ~~One ViewModel for the whole app~~ Done: `AppGraph` plus one view model per screen (4.1). The screens still take many parameters (`SettingsScreen` about 50). | |
 | M3 | The UI observes the whole table. Every write (each downloaded cover, each launch) re-emits every row, and the UI re-filters and re-sorts during composition. | Fine at a few hundred games, sluggish at several thousand. |
-| M4 | A ROM's identity is its absolute path. | If the SD card mounts under a different path or a folder is renamed, games are deleted and re-added, losing titles, favorites, covers and play history. |
+| M4 | ~~A ROM's identity is its absolute path~~ Done: a game gone from its path is matched with a new file by its place in the system folder, then by file name, when the match is unique (4.3). A renamed file, or two moved files with the same name, are still new games. | |
 | M5 | ~~Multi-disc games appear several times~~ Done: playlists, cue and gdi tracks and first discs (4.3). Discs of one game in different formats are still listed apart. | |
 | M6 | ~~Arcade ROMs keep their short names~~ Done: MAME's full names from ES-DE's list (4.3). | |
 | M7 | Artwork matching takes the first SteamGridDB result for the title, with no platform hint. One source only, and it needs an API key. | Wrong covers for common titles ("Tetris", remakes, ports). |
 | M8 | "Already tried" lists are `SharedPreferences` string sets that grow forever and are rewritten on every change. | Minor slowness and clutter; belongs in the database. |
-| M9 | Scans and artwork downloads run in the ViewModel scope. | They stop whenever Android kills the launcher, which happens often while heavy games run. |
-| M10 | Few automated tests (JVM unit tests for the scanner and ES-DE's game lists, `gradlew testDebugUnitTest`), no CI, release build not minified. Room schemas are exported, but no migration test runs them. | Regressions go unnoticed until someone tries the app. |
+| M9 | ~~Scans and artwork downloads run in the ViewModel scope~~ Done: WorkManager jobs (4.3.1). ScreenScraper and RetroAchievements lookups run in `AppGraph.scope`, which lasts as long as the process. | |
+| M10 | Tests cover the data layer only (32 JVM unit tests: scanner, moved games, ES-DE's game lists, emulator choice, the definitions files), run by CI (GitHub Actions) on every push. Still missing: Room migration tests, UI tests, a minified release build. | Regressions in the screens go unnoticed until someone tries the app. |
 
 **Low**
 
@@ -534,7 +643,7 @@ frontends also rely on.
 |---|---|
 | L1 | All UI text is hard-coded in Kotlin, so no translations. |
 | L2 | ~~No `onNewIntent` handling~~ Done: Home returns to the games view (4.1). |
-| L3 | "Set as home app" opens the system settings page instead of the `RoleManager` dialog (Android 10+). |
+| L3 | ~~"Set as home app" opens the system settings page~~ Done: Android's `RoleManager` dialog (4.7). |
 | L4 | Restore writes settings before the database; if the database step fails, you get new settings with the old library. |
 | L5 | The build prints about 40 warnings: deprecated Compose `ListItem` and `Slider` overloads, and unused `runCatching` results. |
 | L6 | No LICENSE file. Without one, a public GitHub repository is "all rights reserved" by default. |
@@ -592,26 +701,27 @@ Done since: user collections (database version 4, Room schema export, migrations
 
 Next steps, in priority order (the first two decide whether games launch):
 
-1. **Emulator and system definitions as data.** A JSON file in the app's assets, overridable by a user file on
-   storage, modeled on ES-DE's command syntax so its tested entries can be reused. Add a "test launch / show intent"
-   screen for debugging.
+1. ~~**Emulator and system definitions as data.**~~ Done (4.5.1): JSON in the assets, changed by the player's files
+   on storage. Still to do: a "test launch / show intent" screen for debugging.
 2. ~~**Hand emulators `content://` URIs**~~ Done (4.5), with ES-DE's commands and systems.
-3. **Settings in Jetpack DataStore** behind one `Settings` data class exposed as a single `Flow`. Screens read it
-   directly, which removes the six-places-per-setting pattern.
-4. **One ViewModel per screen** (Games, Apps, Settings, Setup) on top of repositories, and Navigation Compose with
-   type-safe routes. Manual dependency injection is enough at this size; Hilt is optional.
-5. **Database:** migration tests, a separate table for artwork attempts, filtering and sorting in SQL, and a stable ROM identity (path relative to the ROM folder plus volume, optional file hash) so an SD
-   card path change keeps metadata.
+3. ~~**One `Settings` value exposed as a single `Flow`**~~ Done (4.1), with `SettingsStore` over the existing
+   `SharedPreferences` instead of DataStore, since the backup is built on them.
+4. ~~**One ViewModel per screen**~~ Done (4.1): Root, Games, Apps, Setup and Settings over a hand-made `AppGraph`.
+   Navigation Compose and Hilt were left out; four screens don't need them.
+5. **Database:** migration tests, a separate table for artwork attempts, filtering and sorting in SQL. (Keeping
+   games when their path changes is done, 4.3, matched by place and name rather than by file hash.)
 6. ~~**Scanner:** multi-disc games, cue tracks, arcade names, ES-DE's `gamelist.xml`~~ Done (4.3, 4.6.1).
-7. **Background work through WorkManager** (scans, scraping), so it survives the launcher being killed.
+7. ~~**Background work through WorkManager**~~ Done for scans and SteamGridDB lookups (4.3.1).
 8. **Networking via OkHttp or Ktor + kotlinx.serialization**, and a pluggable scraper interface: SteamGridDB,
    libretro-thumbnails (no API key needed, per platform), ScreenScraper (metadata, hash matching). Pass the platform
    when searching.
 9. **One input layer** that maps key codes to actions (Confirm, Back, Menu, Next/Previous page, ...), supports
    remapping, and gives every screen the same focus behavior.
-10. **Quality:** unit tests (title cleaning, emulator choice, intent building), Room migration tests, Compose UI tests
-    for navigation, CI (GitHub Actions), release signing and R8, UI text in `strings.xml`, clear the build warnings.
-11. **Launcher behavior:** `RoleManager` for "set as home". (`onNewIntent`, so Home returns to the games view, is done.)
+10. **Quality:** partly done: unit tests for title cleaning, moved games, emulator choice and the definitions, and CI
+    (GitHub Actions). Still to do: intent building tests, Room migration tests, Compose UI tests for navigation,
+    release signing and R8, UI text in `strings.xml`, clear the build warnings.
+11. ~~**Launcher behavior:** `RoleManager` for "set as home"~~ Done (4.7), like `onNewIntent`, so Home returns to the
+    games view.
 
 ---
 

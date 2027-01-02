@@ -255,17 +255,35 @@ class Prefs(context: Context) {
     }
 
     private companion object {
+        const val EMULATOR_PREFIX = "emu_"
+
         /** Secrets stay on the device: a backup file can end up in a chat or a cloud drive. */
         val KEPT_ON_RESTORE = setOf("steamgriddb_key", "ss_user", "ss_password", "ra_user", "ra_key")
         val EXCLUDED_FROM_BACKUP = KEPT_ON_RESTORE + setOf("art_tried", "hero_tried", "esde_cover_skip")
     }
 
+    /** The emulators the user explicitly picked, by platform id. Platforms left out are "automatic". */
+    fun emulatorChoices(): Map<String, String> =
+        sp.all.mapNotNull { (key, value) ->
+            if (key.startsWith(EMULATOR_PREFIX) && value is String) key.removePrefix(EMULATOR_PREFIX) to value else null
+        }.toMap()
+
+    /**
+     * Calls [onChange] with the key of every setting that changes, on the main thread. Android
+     * keeps only a weak reference to the listener, so the caller keeps the returned one.
+     */
+    fun listen(onChange: (String?) -> Unit): Any {
+        val listener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, key -> onChange(key) }
+        sp.registerOnSharedPreferenceChangeListener(listener)
+        return listener
+    }
+
     /** The emulator the user explicitly picked for a platform, or null for "automatic". */
-    fun emulatorFor(platformId: String): String? = sp.getString("emu_$platformId", null)
+    fun emulatorFor(platformId: String): String? = sp.getString("$EMULATOR_PREFIX$platformId", null)
 
     fun setEmulator(platformId: String, emulatorId: String?) {
         sp.edit().apply {
-            if (emulatorId == null) remove("emu_$platformId") else putString("emu_$platformId", emulatorId)
+            if (emulatorId == null) remove("$EMULATOR_PREFIX$platformId") else putString("$EMULATOR_PREFIX$platformId", emulatorId)
         }.apply()
     }
 }

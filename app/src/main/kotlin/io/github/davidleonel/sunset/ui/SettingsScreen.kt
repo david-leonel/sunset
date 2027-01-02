@@ -58,6 +58,8 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import io.github.davidleonel.sunset.data.BackgroundPalette
 import io.github.davidleonel.sunset.data.AppTheme
+import io.github.davidleonel.sunset.data.Definitions
+import io.github.davidleonel.sunset.data.DefinitionsState
 import io.github.davidleonel.sunset.data.EsDeState
 import io.github.davidleonel.sunset.data.SavedDetails
 import io.github.davidleonel.sunset.data.BackgroundStyle
@@ -144,6 +146,8 @@ fun SettingsScreen(
     onEsDeAutomatic: () -> Unit,
     onEsDeOff: () -> Unit,
     onPickEsDeFolder: () -> Unit,
+    /** Which emulator and system files of the player's are in use, and what was wrong in them. */
+    definitions: DefinitionsState,
     sounds: Boolean,
     onSounds: (Boolean) -> Unit,
     soundVolume: Float,
@@ -587,6 +591,25 @@ fun SettingsScreen(
                         Text("${Emulators.all.count { it.id in installed }} of ${Emulators.all.size} known emulators installed. Tap for details")
                     },
                     modifier = Modifier.clickable { showEmulatorStatus = true },
+                )
+            }
+            item {
+                // The emulators and systems can be changed without a new build (see Definitions).
+                val files = definitions.userFiles.map { it.substringAfterLast('/') }
+                ListItem(
+                    headlineContent = { Text("Emulator and system files") },
+                    supportingContent = {
+                        Text(
+                            buildString {
+                                append(
+                                    if (files.isEmpty()) "Built-in. To change a launch or add an emulator, put emulators.json or platforms.json in ${Definitions.userFolder.path}"
+                                    else "Built-in, changed by your ${files.joinToString(" and ")} in ${Definitions.userFolder.path}",
+                                )
+                                definitions.problems.forEach { append("\n").append(it) }
+                            },
+                            color = if (definitions.problems.isEmpty()) Color.Unspecified else MaterialTheme.colorScheme.error,
+                        )
+                    },
                 )
             }
             // Recompa's ports are apps of their own, so there is no emulator to pick for them.

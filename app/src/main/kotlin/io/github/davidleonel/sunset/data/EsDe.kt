@@ -66,29 +66,19 @@ class EsDe(private val prefs: Prefs) {
 
     // ---------------------------------------------------------------- where a game is
 
-    /** The game's system folder name and its path inside it, or null for games not in one. */
-    private data class Place(val system: String, val path: String) {
-        /** The path without the file's extension, as media files are named; lowercase. */
-        val mediaKey: String
-            get() {
-                val folder = path.substringBeforeLast('/', "")
-                val name = path.substringAfterLast('/').substringBeforeLast('.')
-                return (if (folder.isEmpty()) name else "$folder/$name").lowercase()
-            }
-    }
+    /** The path without the file's extension, as ES-DE names media files; lowercase. */
+    private val SystemPlace.mediaKey: String
+        get() {
+            val folder = path.substringBeforeLast('/', "")
+            val name = path.substringAfterLast('/').substringBeforeLast('.')
+            return (if (folder.isEmpty()) name else "$folder/$name").lowercase()
+        }
 
-    private fun placeOf(game: Game): Place? {
+    /** The game's system folder name and its path inside it, or null for games not in one. */
+    private fun placeOf(game: Game): SystemPlace? {
         if (game.kind != GameKind.ROM) return null
         val platform = Platforms.byId(game.platformId) ?: return null
-        val file = File(game.path ?: return null)
-        val parts = ArrayDeque<String>().apply { addFirst(file.name) }
-        var folder = file.parentFile
-        while (folder != null) {
-            if (folder.name.lowercase() in platform.folders) return Place(folder.name, parts.joinToString("/"))
-            parts.addFirst(folder.name)
-            folder = folder.parentFile
-        }
-        return null
+        return RomScanner.placeOf(game.path ?: return null, platform)
     }
 
     // ---------------------------------------------------------------- game lists
@@ -118,7 +108,7 @@ class EsDe(private val prefs: Prefs) {
 
     // ---------------------------------------------------------------- media
 
-    /** A media folder's files by their key (see [Place.mediaKey]), listed once and listed again when it changes. */
+    /** A media folder's files by their key (see [mediaKey]), listed once and listed again when it changes. */
     private class Index(val modified: Long, val listedAt: Long, val files: Map<String, File>)
 
     private val indexes = HashMap<String, Index>()

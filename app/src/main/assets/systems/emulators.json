@@ -1,0 +1,639 @@
+{
+  "emulators": [
+    {
+      "id": "retroarch64",
+      "name": "RetroArch (64-bit)",
+      "package": "com.retroarch.aarch64",
+      "activity": "com.retroarch.browser.retroactivity.RetroActivityFuture",
+      "launch": {
+        "extras": {
+          "ROM": "{path}",
+          "LIBRETRO": "{core}",
+          "CONFIGFILE": "{config}"
+        }
+      },
+      "needsCore": true
+    },
+    {
+      "id": "retroarch",
+      "name": "RetroArch",
+      "package": "com.retroarch",
+      "activity": "com.retroarch.browser.retroactivity.RetroActivityFuture",
+      "launch": {
+        "extras": {
+          "ROM": "{path}",
+          "LIBRETRO": "{core}",
+          "CONFIGFILE": "{config}"
+        }
+      },
+      "needsCore": true
+    },
+    {
+      "id": "dolphin",
+      "name": "Dolphin",
+      "package": "org.dolphinemu.dolphinemu",
+      "activity": "org.dolphinemu.dolphinemu.ui.main.TvMainActivity",
+      "launch": {
+        "categories": ["android.intent.category.LEANBACK_LAUNCHER"],
+        "extras": {
+          "AutoStartFile": "{safuri}"
+        }
+      }
+    },
+    {
+      "id": "eden",
+      "name": "Eden",
+      "package": "dev.eden.eden_emulator",
+      "activity": "org.yuzu.yuzu_emu.activities.EmulationActivity",
+      "launch": {
+        "action": "android.nfc.action.TECH_DISCOVERED",
+        "data": "{provider}"
+      }
+    },
+    {
+      "id": "yuzu",
+      "name": "Yuzu",
+      "package": "org.yuzu.yuzu_emu",
+      "activity": "org.yuzu.yuzu_emu.activities.EmulationActivity",
+      "launch": {
+        "action": "android.intent.action.VIEW",
+        "data": "{safuri}"
+      }
+    },
+    {
+      "id": "yuzuea",
+      "name": "Yuzu Early Access",
+      "package": "org.yuzu.yuzu_emu.ea",
+      "activity": "org.yuzu.yuzu_emu.activities.EmulationActivity",
+      "launch": {
+        "action": "android.intent.action.VIEW",
+        "data": "{safuri}"
+      }
+    },
+    {
+      "id": "sudachi",
+      "name": "Sudachi",
+      "package": "org.sudachi.sudachi_emu",
+      "activity": "org.sudachi.sudachi_emu.activities.EmulationActivity",
+      "launch": {
+        "action": "android.intent.action.VIEW",
+        "data": "{safuri}"
+      }
+    },
+    {
+      "id": "ppsspp",
+      "name": "PPSSPP",
+      "package": "org.ppsspp.ppsspp",
+      "activity": "org.ppsspp.ppsspp.PpssppActivity",
+      "launch": {
+        "action": "android.intent.action.VIEW",
+        "categories": ["android.intent.category.DEFAULT"],
+        "data": "{safuri}"
+      }
+    },
+    {
+      "id": "ppssppgold",
+      "name": "PPSSPP Gold",
+      "package": "org.ppsspp.ppssppgold",
+      "activity": "org.ppsspp.ppsspp.PpssppActivity",
+      "launch": {
+        "action": "android.intent.action.VIEW",
+        "categories": ["android.intent.category.DEFAULT"],
+        "data": "{safuri}"
+      }
+    },
+    {
+      "id": "armsx2",
+      "name": "ARMSX2",
+      "package": "com.armsx2",
+      "activity": "com.armsx2.MainActivity",
+      "launch": {
+        "action": "android.intent.action.VIEW",
+        "data": "{safuri}"
+      }
+    },
+    {
+      "id": "armsx2play",
+      "name": "ARMSX2 (Play Store)",
+      "package": "come.nanodata.armsx2",
+      "activity": "com.armsx2.MainActivity",
+      "launch": {
+        "action": "android.intent.action.VIEW",
+        "data": "{safuri}"
+      },
+      "oldActivities": ["kr.co.iefriends.pcsx2.MainActivity"]
+    },
+    {
+      "id": "armsx2nightly",
+      "name": "ARMSX2 Nightly",
+      "package": "com.armsx2.nightly",
+      "activity": "com.armsx2.MainActivity",
+      "launch": {
+        "action": "android.intent.action.VIEW",
+        "data": "{safuri}"
+      }
+    },
+    {
+      "id": "vita3k",
+      "name": "Vita3K",
+      "package": "org.vita3k.emulator",
+      "activity": "org.vita3k.emulator.Emulator",
+      "launch": {
+        "action": null,
+        "arrayExtras": {
+          "AppStartParameters": ["-r", "{content}"]
+        }
+      }
+    },
+    {
+      "id": "hakux",
+      "name": "hakuX",
+      "package": "com.rfandango.haku_x",
+      "activity": "com.rfandango.haku_x.LauncherActivity",
+      "launch": {
+        "action": "android.intent.action.VIEW",
+        "data": "{safuri}"
+      }
+    },
+    {
+      "id": "x1box",
+      "name": "X1 BOX",
+      "package": "com.izzy2lost.x1box",
+      "activity": "com.izzy2lost.x1box.LauncherActivity",
+      "launch": {
+        "action": "android.intent.action.VIEW",
+        "data": "{safuri}"
+      }
+    },
+    {
+      "id": "xenra",
+      "name": "Xenra",
+      "package": "Ali.Xanite",
+      "activity": "Ali.Xanite.LauncherActivity",
+      "launch": {
+        "action": null,
+        "data": "{safuri}"
+      }
+    },
+    {
+      "id": "xendroidplus",
+      "name": "Xendroid Plus",
+      "package": "xendroid.compose.fork",
+      "activity": "xendroid.compose.EmulatorHostActivity",
+      "launch": {
+        "action": null,
+        "data": "{safuri}"
+      }
+    },
+    {
+      "id": "xendroid",
+      "name": "Xendroid",
+      "package": "xendroid.compose",
+      "activity": "xendroid.compose.EmulatorHostActivity",
+      "launch": {
+        "action": null,
+        "data": "{safuri}"
+      }
+    },
+    {
+      "id": "ax360e",
+      "name": "aX360e",
+      "package": "aenu.ax360e",
+      "activity": "aenu.ax360e.EmulatorActivity",
+      "launch": {
+        "action": "aenu.intent.action.AX360E",
+        "extras": {
+          "game_uri": "{safuri}"
+        }
+      }
+    },
+    {
+      "id": "ax360efree",
+      "name": "aX360e (free)",
+      "package": "aenu.ax360e.free",
+      "activity": "aenu.ax360e.EmulatorActivity",
+      "launch": {
+        "action": "aenu.intent.action.AX360E",
+        "extras": {
+          "game_uri": "{safuri}"
+        }
+      }
+    },
+    {
+      "id": "nethersx2",
+      "name": "NetherSX2 / AetherSX2",
+      "package": "xyz.aethersx2.android",
+      "activity": "xyz.aethersx2.android.EmulationActivity",
+      "launch": {
+        "extras": {
+          "bootPath": "{safuri}"
+        }
+      }
+    },
+    {
+      "id": "nethersx2turnip",
+      "name": "NetherSX2 Turnip",
+      "package": "xyz.aethersx2.tturnip",
+      "activity": "xyz.aethersx2.android.EmulationActivity",
+      "launch": {
+        "extras": {
+          "bootPath": "{safuri}"
+        }
+      }
+    },
+    {
+      "id": "nethersx2classic",
+      "name": "NetherSX2 Turnip Classic",
+      "package": "xyz.aethersx2.cturnip",
+      "activity": "xyz.aethersx2.android.EmulationActivity",
+      "launch": {
+        "extras": {
+          "bootPath": "{safuri}"
+        }
+      }
+    },
+    {
+      "id": "duckstation",
+      "name": "DuckStation",
+      "package": "com.github.stenzek.duckstation",
+      "activity": "com.github.stenzek.duckstation.EmulationActivity",
+      "launch": {
+        "action": null,
+        "extras": {
+          "bootPath": "{safuri}"
+        },
+        "boolExtras": {
+          "resumeState": false
+        }
+      }
+    },
+    {
+      "id": "melonds",
+      "name": "melonDS",
+      "package": "me.magnum.melonds",
+      "activity": "me.magnum.melonds.ui.emulator.EmulatorActivity",
+      "launch": {
+        "action": "me.magnum.melonds.LAUNCH_ROM",
+        "extras": {
+          "uri": "{safuri}"
+        }
+      }
+    },
+    {
+      "id": "drastic",
+      "name": "DraStic",
+      "package": "com.dsemu.drastic",
+      "activity": "com.dsemu.drastic.DraSticActivity",
+      "launch": {
+        "action": null,
+        "data": "{safuri}"
+      }
+    },
+    {
+      "id": "flycast",
+      "name": "Flycast",
+      "package": "com.flycast.emulator",
+      "activity": "com.flycast.emulator.MainActivity",
+      "launch": {
+        "action": "android.intent.action.VIEW",
+        "data": "{safuri}"
+      }
+    },
+    {
+      "id": "redream",
+      "name": "Redream",
+      "package": "io.recompiled.redream",
+      "activity": "io.recompiled.redream.MainActivity",
+      "launch": {
+        "action": "android.intent.action.VIEW",
+        "data": "{safuri}"
+      }
+    },
+    {
+      "id": "peanutsnative",
+      "name": "Peanuts Native",
+      "package": "dev.nxnative.android.peanuts",
+      "activity": "dev.nxnative.android.peanuts.Launch",
+      "launch": {
+        "extras": {
+          "game": "{path}"
+        }
+      }
+    },
+    {
+      "id": "banananative",
+      "name": "Banana Native",
+      "package": "dev.bananative.android",
+      "activity": "dev.bananative.android.Launch",
+      "launch": {
+        "extras": {
+          "game": "{path}"
+        }
+      }
+    },
+    {
+      "id": "mupen64plusfz",
+      "name": "Mupen64Plus FZ",
+      "package": "org.mupen64plusae.v3.fzurita",
+      "activity": "paulscode.android.mupen64plusae.SplashActivity",
+      "launch": {
+        "action": "android.intent.action.VIEW",
+        "data": "{safuri}"
+      }
+    },
+    {
+      "id": "azahar",
+      "name": "Azahar",
+      "package": "org.azahar_emu.azahar",
+      "activity": "org.citra.citra_emu.activities.EmulationActivity",
+      "launch": {
+        "action": null,
+        "data": "{safuri}"
+      }
+    },
+    {
+      "id": "lime3ds",
+      "name": "Lime3DS",
+      "package": "io.github.lime3ds.android",
+      "activity": "org.citra.citra_emu.activities.EmulationActivity",
+      "launch": {
+        "action": null,
+        "data": "{safuri}"
+      }
+    },
+    {
+      "id": "azaharplus",
+      "name": "AzaharPlus",
+      "package": "io.github.azaharplus.android",
+      "activity": "org.citra.citra_emu.activities.EmulationActivity",
+      "launch": {
+        "action": null,
+        "data": "{safuri}"
+      }
+    },
+    {
+      "id": "citra",
+      "name": "Citra",
+      "package": "org.citra.citra_emu",
+      "activity": "org.citra.citra_emu.activities.EmulationActivity",
+      "launch": {
+        "action": null,
+        "data": "{safuri}"
+      }
+    },
+    {
+      "id": "mandarine",
+      "name": "Mandarine",
+      "package": "io.github.mandarine3ds.mandarine",
+      "activity": "io.github.mandarine3ds.mandarine.activities.EmulationActivity",
+      "launch": {
+        "action": null,
+        "data": "{safuri}"
+      }
+    },
+    {
+      "id": "panda3ds",
+      "name": "Panda3DS",
+      "package": "com.panda3ds.pandroid",
+      "activity": "com.panda3ds.pandroid.app.MainActivity",
+      "launch": {
+        "action": null,
+        "data": "{provider}"
+      }
+    },
+    {
+      "id": "cemu",
+      "name": "Cemu",
+      "package": "info.cemu.cemu",
+      "activity": "info.cemu.cemu.emulation.EmulationActivity",
+      "launch": {
+        "action": null,
+        "data": "{safuri}"
+      }
+    },
+    {
+      "id": "cemuold",
+      "name": "Cemu (info.cemu.Cemu)",
+      "package": "info.cemu.Cemu",
+      "activity": "info.cemu.Cemu.emulation.EmulationActivity",
+      "launch": {
+        "action": null,
+        "data": "{safuri}"
+      }
+    },
+    {
+      "id": "aps3epremium",
+      "name": "aPS3e Premium",
+      "package": "aenu.aps3e.premium",
+      "activity": "aenu.aps3e.EmulatorActivity",
+      "launch": {
+        "action": "aenu.intent.action.APS3E",
+        "extras": {
+          "iso_uri": "{safuri}"
+        }
+      },
+      "launchesFor": [
+        {
+          "folders": true,
+          "launch": {
+            "action": "aenu.intent.action.APS3E",
+            "extras": {
+              "game_dir": "{path}"
+            }
+          }
+        },
+        {
+          "extensions": ["ps3"],
+          "launch": {
+            "action": "aenu.intent.action.APS3E",
+            "extras": {
+              "game_dir": "/storage/emulated/0/Android/data/{package}/files/aps3e/config/dev_hdd0/game/{content}"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "aps3e",
+      "name": "aPS3e",
+      "package": "aenu.aps3e",
+      "activity": "aenu.aps3e.EmulatorActivity",
+      "launch": {
+        "action": "aenu.intent.action.APS3E",
+        "extras": {
+          "iso_uri": "{safuri}"
+        }
+      },
+      "launchesFor": [
+        {
+          "folders": true,
+          "launch": {
+            "action": "aenu.intent.action.APS3E",
+            "extras": {
+              "game_dir": "{path}"
+            }
+          }
+        },
+        {
+          "extensions": ["ps3"],
+          "launch": {
+            "action": "aenu.intent.action.APS3E",
+            "extras": {
+              "game_dir": "/storage/emulated/0/Android/data/{package}/files/aps3e/config/dev_hdd0/game/{content}"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "armsx3",
+      "name": "ARMSX3",
+      "package": "com.armsx3",
+      "activity": "com.armsx2.Main",
+      "launch": {
+        "action": null,
+        "extras": {
+          "path": "{path}"
+        }
+      },
+      "launchesFor": [
+        {
+          "extensions": ["ps3"],
+          "launch": {
+            "action": "android.intent.action.VIEW",
+            "extras": {
+              "title_id": "{content}"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "emucorec",
+      "name": "EmuCoreC",
+      "package": "com.sbro.emucorec",
+      "activity": "com.sbro.emucorec.core.ps3.Emulator",
+      "launch": {
+        "action": null,
+        "extras": {
+          "gamePath": "{path}"
+        }
+      }
+    },
+    {
+      "id": "winlator",
+      "name": "Winlator",
+      "package": "com.winlator",
+      "activity": "com.winlator.XServerDisplayActivity",
+      "launch": {
+        "action": null,
+        "extras": {
+          "shortcut_path": "{path}"
+        }
+      },
+      "accepts": ["desktop"]
+    },
+    {
+      "id": "winlatorcmod",
+      "name": "Winlator Cmod",
+      "package": "com.winlator.cmod",
+      "activity": "com.winlator.cmod.XServerDisplayActivity",
+      "launch": {
+        "action": null,
+        "extras": {
+          "shortcut_path": "{path}"
+        }
+      },
+      "accepts": ["desktop"]
+    },
+    {
+      "id": "winlatorvanilla",
+      "name": "Winlator Cmod (vanilla)",
+      "package": "com.winlator.vanilla",
+      "activity": "com.winlator.cmod.XServerDisplayActivity",
+      "launch": {
+        "action": null,
+        "extras": {
+          "shortcut_path": "{path}"
+        }
+      },
+      "accepts": ["desktop"]
+    },
+    {
+      "id": "winlatorproot",
+      "name": "Winlator Cmod PRoot",
+      "package": "com.cmodded.winlator",
+      "activity": "com.winlator.XServerDisplayActivity",
+      "launch": {
+        "action": null,
+        "extras": {
+          "shortcut_path": "{path}"
+        }
+      },
+      "accepts": ["desktop"]
+    },
+    {
+      "id": "winnative",
+      "name": "WinNative",
+      "package": "com.winnative.cmod",
+      "activity": "com.winlator.cmod.runtime.display.XServerDisplayActivity",
+      "launch": {
+        "action": null,
+        "extras": {
+          "shortcut_path": "{path}"
+        }
+      },
+      "accepts": ["desktop"]
+    },
+    {
+      "id": "gamenative",
+      "name": "GameNative",
+      "package": "app.gamenative",
+      "activity": "app.gamenative.MainActivity",
+      "launch": {
+        "action": "app.gamenative.LAUNCH_GAME",
+        "extras": {
+          "game_source": "{store}"
+        },
+        "intExtras": {
+          "app_id": "{content}"
+        }
+      },
+      "accepts": ["steam", "epic", "gog", "amazon", "pcgame"]
+    },
+    {
+      "id": "gamehublite",
+      "name": "GameHub Lite",
+      "package": "emuready.gamehub.lite",
+      "activity": "com.xj.landscape.launcher.ui.gamedetail.GameDetailActivity",
+      "launch": {
+        "action": "gamehub.lite.LAUNCH_GAME",
+        "extras": {
+          "steamAppId": "{content}",
+          "localGameId": "{content}"
+        },
+        "boolExtras": {
+          "autoStartGame": true
+        }
+      },
+      "accepts": ["steam"]
+    },
+    {
+      "id": "gamehublite2",
+      "name": "GameHub Lite (gamehub.lite)",
+      "package": "gamehub.lite",
+      "activity": "com.xj.landscape.launcher.ui.gamedetail.GameDetailActivity",
+      "launch": {
+        "action": "gamehub.lite.LAUNCH_GAME",
+        "extras": {
+          "steamAppId": "{content}",
+          "localGameId": "{content}"
+        },
+        "boolExtras": {
+          "autoStartGame": true
+        }
+      },
+      "accepts": ["steam"]
+    }
+  ]
+}

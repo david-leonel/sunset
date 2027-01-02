@@ -38,8 +38,12 @@ gradlew assembleDebug
 The APK is written to `app/build/outputs/apk/debug/app-debug.apk`. Install it with
 `adb install -r app/build/outputs/apk/debug/app-debug.apk`, or open the folder in Android Studio and press Run.
 
-Toolchain: Gradle 9.9.4, Android Gradle Plugin 9.5.3, Kotlin 2.5.0, Jetpack Compose (BOM 2026.12.00), Room 2.8.5.
-Versions live in `gradle/libs.versions.toml`.
+`gradlew testDebugUnitTest` runs the unit tests (the scanner, moved games, ES-DE's game lists, the emulator and
+system files). GitHub Actions (`.github/workflows/build.yml`) builds the APK and runs them on every push and pull
+request, and keeps the APK and the test results.
+
+Toolchain: Gradle 9.9.4, Android Gradle Plugin 9.5.3, Kotlin 2.5.0, Jetpack Compose (BOM 2026.12.00), Room 2.8.5,
+WorkManager 2.12.0. Versions live in `gradle/libs.versions.toml`.
 
 ## First run
 
@@ -164,7 +168,8 @@ bundled in `app/src/main/res/font`, with their licenses in `app/src/main/assets/
 The arcade names (`app/src/main/assets/arcade-names.tsv`) are made from ES-DE's `resources/MAME/mamenames.xml`, under
 the MIT license (`app/src/main/assets/licenses/ES-DE-MIT.txt`), by `node tools/make-arcade-names.js mamenames.xml`.
 
-To use Sunset as your home screen: Android `Settings > Apps > Default apps > Home app`, then choose Sunset.
+To use Sunset as your home screen: `Settings > Default home app` opens Android's "Set Sunset as your default home
+app?" dialog. Once it is, the same entry opens Android's home app page, to give the role to another app.
 
 ## ROM folder layout
 
@@ -172,10 +177,20 @@ One subfolder per system inside the folder you pick, named as in ES-DE:
 `psx`, `ps2`, `ps3`, `psp`, `psvita`, `gc`, `wii`, `wiiu`, `switch`, `nds`, `n3ds`, `n64`, `snes`, `nes`, `gb`,
 `gbc`, `gba`, `genesis`, `mastersystem`, `gamegear`, `saturn`, `dreamcast`, `pcengine`, `neogeo`, `arcade`, `xbox`,
 `xbox360`, `atari2600`, `windows` (or `steam`). Alternative folder names are listed in
-[data/Platforms.kt](app/src/main/kotlin/io/github/davidleonel/sunset/data/Platforms.kt). Games can be up to three
-folders down.
+[assets/systems/platforms.json](app/src/main/assets/systems/platforms.json) (see Emulators, below). Games can be up
+to three folders down.
 
 You can add several ROM folders, for example one on internal storage and one on the SD card.
+
+Moving games keeps them. If a game's file is gone from its place but turns up somewhere else in the same system
+(the SD card shows up under a new name and you add its ROM folder, or you moved the file into a subfolder), the
+game keeps its title,
+favorite, covers, play time and collections, and the scan says "Library updated: 1 moved". Sunset matches the path
+inside the system folder first (`psx/RPG/Game.chd`), then the file name, and only when exactly one game and one file
+fit; otherwise the old game is removed and the new file added. Games on a card that is out stay until it is back.
+
+Scans and artwork downloads run through Android's WorkManager, so one that is going on finishes even if Android
+closes Sunset while a game runs.
 
 A game made of several files is listed once:
 
@@ -309,11 +324,39 @@ left out). After a reinstall, add your ROM folders again once so emulators can o
 
 ## Emulators
 
-Which emulators Sunset knows, and how it starts each one, is defined in
-[data/Emulators.kt](app/src/main/kotlin/io/github/davidleonel/sunset/data/Emulators.kt). Systems, folder names
-and file extensions are in [data/Platforms.kt](app/src/main/kotlin/io/github/davidleonel/sunset/data/Platforms.kt).
-`Settings > Emulators` shows which ones are installed and lets you pick one per system; editing a game lets you pick
-one for that game.
+Which emulators Sunset knows, and how it starts each one, is in
+[assets/systems/emulators.json](app/src/main/assets/systems/emulators.json). Systems, their folder names, file
+extensions and emulators in preference order are in
+[assets/systems/platforms.json](app/src/main/assets/systems/platforms.json). `Settings > Emulators` shows which ones
+are installed and lets you pick one per system; editing a game lets you pick one for that game.
+
+**Fixing a launch without a new build.** Put a file with the same name in a `Sunset` folder on internal storage
+(`/storage/emulated/0/Sunset/emulators.json` or `platforms.json`). It only needs what you change: an entry whose
+`id` Sunset knows changes just the fields it has (a `launch` replaces the whole launch, a list the whole list), and an
+entry with a new `id` is added. For example:
+
+```json
+{
+  "emulators": [
+    { "id": "winlator", "activity": "com.winlator.XServerDisplayActivity" }
+  ]
+}
+```
+
+```json
+{
+  "platforms": [
+    { "id": "windows", "emulators": ["winlator", "gamenative"] }
+  ]
+}
+```
+
+The files are read again whenever you come back to Sunset after they changed, and the library is scanned again.
+`Settings > Emulator and system files` says which files are in use and lists what is wrong in them (an unknown key,
+a missing field, an emulator name a system lists but nobody defines). A new entry that is wrong is left out, and a
+built-in one your changes made wrong stays as it was built in. The templates a launch can use (`{path}`, `{safuri}`, `{provider}`, `{name}`, `{content}`, `{store}`,
+`{package}`, `{core}`, `{config}`) are described in
+[docs/codebase-analysis.md](docs/codebase-analysis.md#45-launching-a-game).
 
 The launches follow the ones ES-DE uses on Android, which its team tests on devices. Most emulators are handed the
 game as a `content://` link instead of a path, so they don't need access to all files: either through the ROM folder

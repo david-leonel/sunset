@@ -6,6 +6,9 @@ import kotlinx.coroutines.withContext
 
 data class ScannedRom(val path: String, val platformId: String, val title: String)
 
+/** A game's system folder ([system], its name on disk) and its [path] inside it. */
+data class SystemPlace(val system: String, val path: String)
+
 object RomScanner {
 
     /** How many folder levels below a platform folder games are looked for. */
@@ -105,6 +108,23 @@ object RomScanner {
             .map { discs -> discs.minBy { it.second }.first }
             .toSet()
         return games.filter { discNumber(it.name) == null || it in firstDiscs }
+    }
+
+    /**
+     * Where the game at [path] is in its system folder: the folder's name as it is on disk ("psx")
+     * and the game's path inside it ("Multidisc/Game.m3u"). The system folder is the nearest one up
+     * whose name is one of [platform]'s folders; null when there is none.
+     */
+    fun placeOf(path: String, platform: Platform): SystemPlace? {
+        val file = File(path)
+        val parts = ArrayDeque<String>().apply { addFirst(file.name) }
+        var folder = file.parentFile
+        while (folder != null) {
+            if (folder.name.lowercase() in platform.folders) return SystemPlace(folder.name, parts.joinToString("/"))
+            parts.addFirst(folder.name)
+            folder = folder.parentFile
+        }
+        return null
     }
 
     /** Playlists and cue sheets: files that point to the other files of a game. */

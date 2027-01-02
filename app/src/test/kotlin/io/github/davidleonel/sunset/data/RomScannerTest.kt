@@ -13,6 +13,7 @@ class RomScannerTest {
 
     @Before
     fun setUp() {
+        TestDefinitions.install()
         root = Files.createTempDirectory("roms").toFile()
     }
 
