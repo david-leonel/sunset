@@ -23,11 +23,12 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.unit.dp
 import io.github.davidleonel.sunset.data.Emulator
+import io.github.davidleonel.sunset.data.CollectionInfo
 import io.github.davidleonel.sunset.data.Game
 
 /**
- * Edit one entry of the games view: rename it, and change or remove its artwork.
- * [onMoveToApps] is only given for apps and shortcuts.
+ * Edit one entry of the games view: rename it, favorite it, put it in collections, and change or
+ * remove its artwork. [onMoveToApps] is only given for apps and shortcuts.
  */
 @Composable
 fun EditGameDialog(
@@ -39,6 +40,17 @@ fun EditGameDialog(
     onUninstall: (() -> Unit)?,
     favorite: Boolean,
     onToggleFavorite: () -> Unit,
+    collections: List<CollectionInfo>,
+    /**
+     * The collection whose pill is selected, or null. The game can be taken out of it directly, and it
+     * is left out of the list of other collections.
+     */
+    openCollection: CollectionInfo?,
+    /** Takes the game out of [openCollection]. */
+    onRemoveFromOpenCollection: () -> Unit,
+    onSetInCollection: (collectionId: Long, inCollection: Boolean) -> Unit,
+    /** Creates a collection with this game in it. */
+    onCreateCollection: (String) -> Unit,
     /** Emulators that suit this game's platform. null for apps and shortcuts, which have no emulator. */
     emulatorOptions: List<Emulator>?,
     /** The emulator picked for this game, or null for the platform's. */
@@ -50,6 +62,8 @@ fun EditGameDialog(
     var title by remember(game.id) { mutableStateOf(game.title) }
     var showPicker by remember { mutableStateOf(false) }
     var showEmulators by remember { mutableStateOf(false) }
+    var showCollections by remember { mutableStateOf(false) }
+    val otherCollections = collections.filter { it.id != openCollection?.id }
     // The title field only appears after "Rename", so opening this dialog never pops up the keyboard.
     var renaming by remember(game.id) { mutableStateOf(false) }
     val titleFocus = remember { FocusRequester() }
@@ -87,6 +101,21 @@ fun EditGameDialog(
                     onToggleFavorite()
                     onDismiss()
                 }
+                if (openCollection != null && game.id in openCollection.gameIds) {
+                    DialogAction("Remove from ${openCollection.name}") {
+                        onRemoveFromOpenCollection()
+                        onDismiss()
+                    }
+                }
+                val memberOf = otherCollections.filter { game.id in it.gameIds }.map { it.name }
+                DialogAction(
+                    when {
+                        memberOf.isNotEmpty() && openCollection != null -> "Other collections: ${memberOf.joinToString()}"
+                        memberOf.isNotEmpty() -> "Collections: ${memberOf.joinToString()}"
+                        openCollection != null -> "Add to another collection"
+                        else -> "Add to a collection"
+                    },
+                ) { showCollections = true }
                 if (emulatorOptions != null) {
                     val chosen = emulatorOptions.firstOrNull { it.id == emulatorId }
                     DialogAction("Emulator: ${chosen?.name ?: "platform default"}") { showEmulators = true }
@@ -153,6 +182,18 @@ fun EditGameDialog(
                 }
             },
             confirmButton = { TextButton(onClick = { showEmulators = false }) { Text("Close") } },
+        )
+    }
+
+    if (showCollections) {
+        CollectionPickerDialog(
+            gameId = game.id,
+            gameTitle = game.title,
+            collections = otherCollections,
+            hidingOpenCollection = openCollection != null,
+            onToggle = onSetInCollection,
+            onCreate = onCreateCollection,
+            onDismiss = { showCollections = false },
         )
     }
 

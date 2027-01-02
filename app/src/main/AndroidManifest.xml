@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
 
     <!-- Needed to read ROM files and hand their paths to emulators. -->
     <uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE" />
@@ -9,6 +10,22 @@
     <!-- Artwork from SteamGridDB. -->
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.REQUEST_DELETE_PACKAGES" />
+    <!-- The status panel in the bottom info bar (Groups), which stands in for the hidden status bar:
+         whether Wi-Fi, mobile data and Bluetooth are on. All granted at install, nothing is asked. -->
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
+    <uses-permission
+        android:name="android.permission.BLUETOOTH"
+        android:maxSdkVersion="30" />
+    <!-- The short buzz that goes with the menu sounds (Settings > Vibration). Granted at install. -->
+    <uses-permission android:name="android.permission.VIBRATE" />
+
+    <!-- The status panel's Do not disturb switch, once the user allows it in Android's settings. -->
+    <uses-permission android:name="android.permission.ACCESS_NOTIFICATION_POLICY" />
+    <!-- The status panel's brightness, once the user allows "Modify system settings". -->
+    <uses-permission
+        android:name="android.permission.WRITE_SETTINGS"
+        tools:ignore="ProtectedPermissions" />
 
     <!-- Lets the app see installed emulators and apps that have a launcher icon. -->
     <queries>
@@ -58,5 +75,30 @@
                 <action android:name="android.content.pm.action.CONFIRM_PIN_SHORTCUT" />
             </intent-filter>
         </activity>
+
+        <!-- Hands single game files to the emulators that want a content:// URI from the frontend
+             (Eden, Panda3DS). Not exported: an emulator can only read the one file it was started
+             with, for as long as Android keeps the grant. -->
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.games"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/game_files" />
+        </provider>
+
+        <!-- Lists the notifications in the status panel. Does nothing until the user turns on
+             notification access for Sunset in Android's settings. -->
+        <service
+            android:name=".data.SunsetNotifications"
+            android:exported="true"
+            android:label="@string/app_name"
+            android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">
+            <intent-filter>
+                <action android:name="android.service.notification.NotificationListenerService" />
+            </intent-filter>
+        </service>
     </application>
 </manifest>

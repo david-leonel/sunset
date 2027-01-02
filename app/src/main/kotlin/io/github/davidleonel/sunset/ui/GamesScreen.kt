@@ -33,6 +33,7 @@ import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.PageSize
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.List
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material3.AlertDialog
@@ -42,7 +43,9 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -64,7 +67,9 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
@@ -76,6 +81,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.util.lerp
+import io.github.davidleonel.sunset.data.CollectionInfo
 import io.github.davidleonel.sunset.data.Game
 import io.github.davidleonel.sunset.data.GameKind
 import io.github.davidleonel.sunset.data.Emulators
@@ -91,17 +97,54 @@ import kotlinx.coroutines.launch
 private const val ANDROID_FILTER = "__android"
 
 /** Filter id for the "Favorites" pill. */
-private const val FAVORITES_FILTER = "__favorites"
+internal const val FAVORITES_FILTER = "__favorites"
 
-private fun filterLabel(id: String?): String = when (id) {
-    ANDROID_FILTER -> "Apps"
-    FAVORITES_FILTER -> "Favorites"
+/** Filter ids for collection pills: this prefix plus the collection id. */
+internal const val COLLECTION_FILTER_PREFIX = "__collection:"
+
+internal fun collectionFilter(id: Long): String = "$COLLECTION_FILTER_PREFIX$id"
+
+internal fun filterLabel(id: String?, collections: List<CollectionInfo>): String = when {
+    id == ANDROID_FILTER -> "Apps"
+    id == FAVORITES_FILTER -> "Favorites"
+    id != null && id.startsWith(COLLECTION_FILTER_PREFIX) ->
+        collections.firstOrNull { collectionFilter(it.id) == id }?.name ?: "Collection"
     else -> Platforms.byId(id)?.name ?: "All"
 }
 
 /** The letter a title is filed under for the L2 / R2 jump ('#' for digits and symbols). */
-private fun letterOf(game: Game): Char =
+internal fun letterOf(game: Game): Char =
     game.title.trim().firstOrNull()?.takeIf { it.isLetter() }?.uppercaseChar() ?: '#'
+
+/** The games in the chosen sort order. */
+internal fun List<Game>.sortedFor(order: SortOrder): List<Game> = when (order) {
+    SortOrder.RECENT -> sortedWith(compareByDescending<Game> { it.lastPlayed }.thenBy { it.title.lowercase() })
+    SortOrder.ALPHABETICAL -> sortedBy { it.title.lowercase() }
+    SortOrder.ADDED -> sortedWith(compareByDescending<Game> { it.addedAt }.thenBy { it.title.lowercase() })
+    SortOrder.PLAY_TIME -> sortedWith(compareByDescending<Game> { it.playTimeMs }.thenBy { it.title.lowercase() })
+}
+
+/**
+ * L2 / R2 in A-Z order: the first game of the next letter ([direction] > 0), or the first game of the
+ * current letter, and from there the first game of the previous letter ([direction] < 0).
+ */
+internal fun letterJumpTarget(games: List<Game>, current: Int, direction: Int): Int {
+    val letter = letterOf(games[current])
+    return if (direction > 0) {
+        var i = current
+        while (i < games.lastIndex && letterOf(games[i]) == letter) i++
+        i
+    } else {
+        var start = current
+        while (start > 0 && letterOf(games[start - 1]) == letter) start--
+        if (start == current && start > 0) {
+            val previous = letterOf(games[start - 1])
+            start = current - 1
+            while (start > 0 && letterOf(games[start - 1]) == previous) start--
+        }
+        start
+    }
+}
 
 /** The small grey line under a title: the system for ROMs, "Android app" / "Shortcut" otherwise. */
 internal fun Game.subtitle(): String = Platforms.byId(platformId)?.name ?: when (kind) {
@@ -131,6 +174,13 @@ fun GamesScreen(
     /** Ids of the emulators that are installed (for the per-game emulator choice). */
     installedEmulators: Set<String>,
     onToggleFavorite: (Game) -> Unit,
+    /** The user's collections; each one with games in this view gets a pill. */
+    collections: List<CollectionInfo>,
+    onSetInCollection: (Game, Long, Boolean) -> Unit,
+    /** Creates a collection and puts the game in it. */
+    onCreateCollection: (String, Game) -> Unit,
+    /** Takes a game out of a collection (from that collection's own view). */
+    onRemoveFromCollection: (Game, CollectionInfo) -> Unit,
     onSetGameEmulator: (Game, String?) -> Unit,
     /** Tells the background which image (hero or cover) belongs to the game in focus. */
     onFocusedArtwork: (String?) -> Unit,
@@ -148,6 +198,8 @@ fun GamesScreen(
     onOpenSettings: () -> Unit,
     onRequestAccess: () -> Unit,
     onPickFolder: () -> Unit,
+    /** Counts Home presses: each one closes the open dialogs, as on other launchers. */
+    homePresses: Int = 0,
 ) {
     val scope = rememberCoroutineScope()
     val focus = remember { FocusRequester() }
@@ -164,30 +216,43 @@ fun GamesScreen(
     var dockEditing by remember { mutableStateOf<Game?>(null) }
     var pickerOpen by remember { mutableStateOf(false) }
     val dockFocus = dockFocusRaw?.takeIf { dockVisible }?.coerceIn(0, (dock.itemCount - 1).coerceAtLeast(0))
+    LaunchedEffect(homePresses) {
+        if (homePresses == 0) return@LaunchedEffect
+        editing = null
+        dockEditing = null
+        pickerOpen = false
+        dockFocusRaw = null
+    }
 
     val all = games.orEmpty()
-    val platformIds = remember(all) {
+    val platformIds = remember(all, collections) {
         val ids = all.mapNotNull { it.platformId }.distinct().sortedBy { Platforms.byId(it)?.name ?: it }
         val withApps = if (all.any { it.kind != GameKind.ROM }) ids + ANDROID_FILTER else ids
+        // Collections come after Favorites, A-Z, and only while they hold something from the games view.
+        val inView = all.map { it.id }.toSet()
+        val collectionIds = collections.filter { c -> c.gameIds.any { it in inView } }.map { collectionFilter(it.id) }
         // The Favorites pill sits right after "All" and only exists while something is a favorite.
-        if (all.any { it.favorite }) listOf(FAVORITES_FILTER) + withApps else withApps
+        val favorites = if (all.any { it.favorite }) listOf(FAVORITES_FILTER) else emptyList()
+        favorites + collectionIds + withApps
     }
     val activeFilter = filter?.takeIf { it in platformIds }
+    // The collection whose pill is selected, if any.
+    val openCollection = collections.firstOrNull { collectionFilter(it.id) == activeFilter }
     val chipOptions = remember(platformIds) { listOf<String?>(null) + platformIds }
 
     // Filtered by the selected pill, then ordered by the chosen sort order.
-    val shown = remember(all, activeFilter, sortOrder) {
-        val filtered = when (activeFilter) {
-            null -> all
-            ANDROID_FILTER -> all.filter { it.kind != GameKind.ROM }
-            FAVORITES_FILTER -> all.filter { it.favorite }
+    val shown = remember(all, activeFilter, sortOrder, collections) {
+        val filtered = when {
+            activeFilter == null -> all
+            activeFilter == ANDROID_FILTER -> all.filter { it.kind != GameKind.ROM }
+            activeFilter == FAVORITES_FILTER -> all.filter { it.favorite }
+            activeFilter.startsWith(COLLECTION_FILTER_PREFIX) -> {
+                val ids = collections.firstOrNull { collectionFilter(it.id) == activeFilter }?.gameIds.orEmpty()
+                all.filter { it.id in ids }
+            }
             else -> all.filter { it.platformId == activeFilter }
         }
-        when (sortOrder) {
-            SortOrder.RECENT -> filtered.sortedWith(compareByDescending<Game> { it.lastPlayed }.thenBy { it.title.lowercase() })
-            SortOrder.ALPHABETICAL -> filtered.sortedBy { it.title.lowercase() }
-            SortOrder.ADDED -> filtered.sortedWith(compareByDescending<Game> { it.addedAt }.thenBy { it.title.lowercase() })
-        }
+        filtered.sortedFor(sortOrder)
     }
 
     // The list is read through a State so the pager always sees its current size, and the pager
@@ -250,21 +315,7 @@ fun GamesScreen(
         val current = (if (tilesMode) selectedIndex else pagerState.targetPage).coerceIn(0, shown.lastIndex)
         val alphabetical = sortOrder == SortOrder.ALPHABETICAL
         val target = if (alphabetical) {
-            val letter = letterOf(shown[current])
-            if (direction > 0) {
-                var i = current
-                while (i < shown.lastIndex && letterOf(shown[i]) == letter) i++
-                i
-            } else {
-                var start = current
-                while (start > 0 && letterOf(shown[start - 1]) == letter) start--
-                if (start == current && start > 0) {
-                    val previous = letterOf(shown[start - 1])
-                    start = current - 1
-                    while (start > 0 && letterOf(shown[start - 1]) == previous) start--
-                }
-                start
-            }
+            letterJumpTarget(shown, current, direction)
         } else {
             (current + direction * 10).coerceIn(0, shown.lastIndex)
         }
@@ -411,10 +462,16 @@ fun GamesScreen(
                                     onClick = { filter = id; chipPings++ },
                                     // Invisible pills must not catch touches.
                                     enabled = chipAlpha > 0.5f,
-                                    label = { Text(filterLabel(id), maxLines = 1) },
-                                    leadingIcon = if (id == FAVORITES_FILTER) {
-                                        { Icon(Icons.Default.Star, contentDescription = null, modifier = Modifier.size(FilterChipDefaults.IconSize)) }
-                                    } else null,
+                                    label = { Text(filterLabel(id, collections), maxLines = 1) },
+                                    leadingIcon = when {
+                                        id == FAVORITES_FILTER -> {
+                                            { Icon(Icons.Default.Star, contentDescription = null, modifier = Modifier.size(FilterChipDefaults.IconSize)) }
+                                        }
+                                        id?.startsWith(COLLECTION_FILTER_PREFIX) == true -> {
+                                            { Icon(Icons.AutoMirrored.Filled.List, contentDescription = null, modifier = Modifier.size(FilterChipDefaults.IconSize)) }
+                                        }
+                                        else -> null
+                                    },
                                     shape = CircleShape,
                                     colors = FilterChipDefaults.filterChipColors(
                                         containerColor = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.75f),
@@ -426,7 +483,7 @@ fun GamesScreen(
                     }
                 }
                 if (scanning) {
-                    CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
+                    if (LocalRetro.current) RetroLoader() else CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
                     Spacer(Modifier.width(8.dp))
                 }
                 // With the tiles view and its dock, these two live in the dock instead.
@@ -469,6 +526,9 @@ fun GamesScreen(
                         val cardWidth = if (squareArt) cardHeight else cardHeight * 2f / 3f
                         // Read maxWidth here: inside the Column below it can't be accessed implicitly.
                         val sidePadding = ((maxWidth - cardWidth) / 2).coerceAtLeast(0.dp)
+                        val retro = LocalRetro.current
+                        val sway = if (retro) rememberCaseSway() else null
+                        val launchStage = LocalLaunchStage.current
 
                         Column(
                             Modifier.fillMaxSize(),
@@ -476,6 +536,8 @@ fun GamesScreen(
                             horizontalAlignment = Alignment.CenterHorizontally,
                         ) {
                             composeKey(activeFilter) {
+                            // Every filter's covers rise in, the middle one first.
+                            val entrance = rememberEntrance()
                             HorizontalPager(
                                 state = pagerState,
                                 modifier = Modifier.fillMaxWidth(),
@@ -486,32 +548,57 @@ fun GamesScreen(
                                 key = { shownState.value.getOrNull(it)?.id ?: it.toLong() },
                             ) { page ->
                                 val game = shownState.value.getOrNull(page) ?: return@HorizontalPager
+                                // Pages from the centred card: negative to the left, positive to the right.
+                                val offset = { page - pagerState.currentPage - pagerState.currentPageOffsetFraction }
                                 // 0 for the centred card, 1 for cards one page or more away.
-                                val distance = {
-                                    ((pagerState.currentPage - page) + pagerState.currentPageOffsetFraction)
-                                        .absoluteValue.coerceIn(0f, 1f)
+                                val distance = { offset().absoluteValue.coerceIn(0f, 1f) }
+                                val onClick: () -> Unit = {
+                                    if (page == pagerState.currentPage) {
+                                        onLaunch(game)
+                                    } else {
+                                        scope.launch { pagerState.animateScrollToPage(page) }
+                                    }
                                 }
-                                GameCard(
-                                    game = game,
-                                    dim = { lerp(0f, 0.45f, distance()) },
-                                    onClick = {
-                                        if (page == pagerState.currentPage) {
-                                            onLaunch(game)
-                                        } else {
-                                            scope.launch { pagerState.animateScrollToPage(page) }
-                                        }
-                                    },
-                                    onLongClick = { editing = game },
-                                    modifier = Modifier
-                                        .height(cardHeight)
-                                        // Scale only. Changing alpha here would flatten the card into an
-                                        // offscreen layer and clip its shadow at the edges.
-                                        .graphicsLayer {
-                                            val scale = lerp(1f, 0.84f, distance())
-                                            scaleX = scale
-                                            scaleY = scale
-                                        },
-                                )
+                                // Read without observing, so moving the carousel doesn't recompose every page.
+                                val order = remember { Snapshot.withoutReadObservation { (page - pagerState.currentPage).absoluteValue } }
+                                // Scale only. Changing alpha here would flatten the card into an
+                                // offscreen layer and clip its shadow at the edges.
+                                val scaled = Modifier.riseIn(entrance, order, distance = 60.dp).height(cardHeight).graphicsLayer {
+                                    val scale = lerp(1f, 0.84f, distance())
+                                    scaleX = scale
+                                    scaleY = scale
+                                    // Hidden while its copy flies out for a launch (Retro).
+                                    alpha = if (distance() < 0.5f && launchStage.flying == game.id) 0f else 1f
+                                }
+                                    // The launch animation lifts the case off from exactly here.
+                                    .onGloballyPositioned { if (page == pagerState.currentPage) launchStage.report(game.id, it) }
+                                if (retro) {
+                                    // Retro: 3D cases, as in the Groups style.
+                                    GameBox3D(
+                                        game = game,
+                                        angle = { caseAngle(offset()) + (sway?.value ?: 0f) * (1f - distance()) },
+                                        modifier = scaled.fillMaxWidth().focusBrackets({ distance() < 0.5f }),
+                                    ) {
+                                        GameCard(
+                                            game = game,
+                                            dim = { lerp(0f, 0.45f, distance()) },
+                                            highlight = { distance() < 0.5f },
+                                            onClick = onClick,
+                                            onLongClick = { editing = game },
+                                            inCase = true,
+                                            modifier = Modifier.fillMaxSize(),
+                                        )
+                                    }
+                                } else {
+                                    GameCard(
+                                        game = game,
+                                        dim = { lerp(0f, 0.45f, distance()) },
+                                        highlight = { distance() < 0.5f },
+                                        onClick = onClick,
+                                        onLongClick = { editing = game },
+                                        modifier = scaled,
+                                    )
+                                }
                             }
                             }
 
@@ -522,12 +609,7 @@ fun GamesScreen(
                                         Modifier.padding(top = 16.dp, start = 32.dp, end = 32.dp),
                                         horizontalAlignment = Alignment.CenterHorizontally,
                                     ) {
-                                        Text(
-                                            current.title,
-                                            style = MaterialTheme.typography.titleLarge,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                        )
+                                        ThemedTitle(current.title, MaterialTheme.typography.titleLarge, LocalContentColor.current)
                                         Text(
                                             current.subtitle(),
                                             style = MaterialTheme.typography.bodyMedium,
@@ -603,7 +685,12 @@ fun GamesScreen(
             onUninstall = if (canUninstall(game)) ({ onUninstall(game) }) else null,
             favorite = game.favorite,
             onToggleFavorite = { onToggleFavorite(game) },
-            emulatorOptions = if (game.kind == GameKind.ROM) Platforms.byId(game.platformId)?.let { Emulators.candidates(it) } else null,
+            collections = collections,
+            openCollection = openCollection,
+            onRemoveFromOpenCollection = { openCollection?.let { onRemoveFromCollection(game, it) } },
+            onSetInCollection = { id, inCollection -> onSetInCollection(game, id, inCollection) },
+            onCreateCollection = { onCreateCollection(it, game) },
+            emulatorOptions = if (game.kind == GameKind.ROM) Platforms.byId(game.platformId)?.let { Emulators.candidates(it, game) } else null,
             emulatorId = game.emulatorId,
             installedEmulators = installedEmulators,
             onSetEmulator = { onSetGameEmulator(game, it) },
@@ -621,18 +708,40 @@ internal fun GameCard(
     dim: () -> Float,
     modifier: Modifier = Modifier,
     shape: Shape = MaterialTheme.shapes.extraLarge,
+    /**
+     * Retro theme: the selected cover, framed in tomato with moving corner brackets. Read while
+     * drawing, so it may change every frame.
+     */
+    highlight: () -> Boolean = { false },
+    /** The front of a [GameBox3D]: the case draws the shadow and the focus brackets itself. */
+    inCase: Boolean = false,
 ) {
     val scrim = MaterialTheme.colorScheme.surface
+    val retro = LocalRetro.current
+    // Retro: pixel corners, a solid frame and a hard shadow instead of rounded corners and a soft one.
+    // A case's front has square corners, so it meets the spine and the edge.
+    val cardShape = when {
+        retro && inCase -> RectangleShape
+        retro -> RetroCardShape
+        else -> shape
+    }
     Surface(
-        modifier = modifier.fillMaxWidth(),
-        shape = shape,
+        // Retro: the moving corner brackets around the selected cover are the focus animation.
+        modifier = modifier
+            .fillMaxWidth()
+            .then(if (retro && !inCase) Modifier.focusBrackets(highlight).hardShadow(cardShape, 6.dp) else Modifier),
+        shape = cardShape,
         color = MaterialTheme.colorScheme.surfaceContainerHigh,
-        shadowElevation = 4.dp,
+        shadowElevation = if (retro) 0.dp else 4.dp,
     ) {
         Box(
             Modifier
                 .fillMaxSize()
                 .combinedClickable(onClick = onClick, onLongClick = onLongClick)
+                .then(
+                    if (retro) Modifier.pixelFrame(cardShape, 4.dp) { if (highlight()) RetroTheme.Tomato else RetroTheme.Khaki }
+                    else Modifier,
+                )
                 // Fades cards that aren't in focus by painting the background colour over them.
                 .drawWithContent {
                     drawContent()
@@ -643,29 +752,33 @@ internal fun GameCard(
             // Only shown for games without artwork (or whose artwork file can't be read), so a cover
             // that is still loading never flashes the title first.
             var artworkFailed by remember(game.artworkUri) { mutableStateOf(false) }
-            if (game.artworkUri == null || artworkFailed) Column(
-                Modifier.fillMaxSize().padding(16.dp),
-                verticalArrangement = Arrangement.Center,
-                horizontalAlignment = Alignment.CenterHorizontally,
-            ) {
-                if (game.kind != GameKind.ROM) {
-                    EntryIcon(game, size = 64.dp)
-                    Spacer(Modifier.height(12.dp))
+            if (game.artworkUri == null || artworkFailed) BoxWithConstraints(Modifier.fillMaxSize()) {
+                // Small covers (the Home view's rows) get smaller type, so words aren't broken up.
+                val small = maxWidth < 124.dp
+                Column(
+                    Modifier.fillMaxSize().padding(if (small) 8.dp else 16.dp),
+                    verticalArrangement = Arrangement.Center,
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    if (game.kind != GameKind.ROM) {
+                        EntryIcon(game, size = if (small) 44.dp else 64.dp)
+                        Spacer(Modifier.height(if (small) 8.dp else 12.dp))
+                    }
+                    Text(
+                        game.subtitle(),
+                        style = if (small) MaterialTheme.typography.labelSmall else MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        textAlign = TextAlign.Center,
+                    )
+                    Text(
+                        game.title,
+                        style = if (small) MaterialTheme.typography.titleSmall else MaterialTheme.typography.titleMedium,
+                        textAlign = TextAlign.Center,
+                        maxLines = 5,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(top = if (small) 4.dp else 8.dp),
+                    )
                 }
-                Text(
-                    game.subtitle(),
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    textAlign = TextAlign.Center,
-                )
-                Text(
-                    game.title,
-                    style = MaterialTheme.typography.titleMedium,
-                    textAlign = TextAlign.Center,
-                    maxLines = 5,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.padding(top = 8.dp),
-                )
             }
             if (game.artworkUri != null) {
                 CoverImage(
@@ -675,7 +788,19 @@ internal fun GameCard(
                     onFailed = { artworkFailed = true },
                 )
             }
-            if (game.favorite) {
+            if (game.favorite && retro) {
+                // A pixel heart, like a life in an old game.
+                Box(
+                    Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(10.dp)
+                        .size(30.dp)
+                        .pixelPanel(fill = RetroTheme.Paper, outline = RetroTheme.Khaki, unit = 2.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    PixelIcon(PixelIcons.Heart, RetroTheme.Tomato, Modifier.size(width = 21.dp, height = 18.dp))
+                }
+            } else if (game.favorite) {
                 Box(
                     Modifier
                         .align(Alignment.TopEnd)
@@ -700,7 +825,7 @@ private data class EmptyContent(
 )
 
 @Composable
-private fun EmptyState(
+internal fun EmptyState(
     hasAccess: Boolean,
     romRoots: List<RomRoot>,
     onRequestAccess: () -> Unit,
@@ -749,7 +874,12 @@ private fun EmptyState(
  * The confirm button shows as B when A and B are swapped.
  */
 @Composable
-internal fun HintBar(swapAB: Boolean, modifier: Modifier = Modifier) {
+internal fun HintBar(
+    swapAB: Boolean,
+    modifier: Modifier = Modifier,
+    /** Groups menu style: Y opens the console's sort menu. */
+    consoleMenu: Boolean = false,
+) {
     Row(
         modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -757,7 +887,10 @@ internal fun HintBar(swapAB: Boolean, modifier: Modifier = Modifier) {
         // Face buttons bottom left, Select / Start bottom right, like on the device itself.
         Row(horizontalArrangement = Arrangement.spacedBy(18.dp), verticalAlignment = Alignment.CenterVertically) {
             Hint(listOf(if (swapAB) "B" else "A"), "Launch")
+            // Groups: holding the same button opens the game info.
+            if (consoleMenu) Hint(listOf(if (swapAB) "Hold B" else "Hold A"), "Info")
             Hint(listOf("X"), "Edit")
+            if (consoleMenu) Hint(listOf("Y"), "Sort")
         }
         Spacer(Modifier.weight(1f))
         Row(horizontalArrangement = Arrangement.spacedBy(18.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -769,9 +902,18 @@ internal fun HintBar(swapAB: Boolean, modifier: Modifier = Modifier) {
 
 @Composable
 internal fun Hint(keys: List<String>, label: String?) {
+    val retro = LocalRetro.current
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
         keys.forEach { key ->
-            Box(
+            // Retro: a paper key cap with its name in the arcade font, like START and SELECT on a pixel UI kit.
+            if (retro) Box(
+                Modifier
+                    .pixelPanel(fill = RetroTheme.Paper, outline = RetroTheme.Khaki, unit = 2.dp, light = Color.White, dark = Color(0xFFEFE2AE))
+                    .padding(horizontal = 4.dp, vertical = 1.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(key.uppercase(), style = RetroTheme.label(8), color = RetroTheme.Deep, maxLines = 1)
+            } else Box(
                 Modifier
                     .clip(CircleShape)
                     .background(MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.9f))

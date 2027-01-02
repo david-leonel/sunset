@@ -3,20 +3,54 @@ package io.github.davidleonel.sunset.data
 import android.content.Intent
 
 /**
- * How to start an emulator with a game. This is the file to edit when an emulator refuses to
- * launch a game or when you want to add another emulator.
+ * One way of handing a game to an emulator: the intent's action, categories, data and extras.
  *
- * Templates (used in [data] and [extras]) are filled in at launch time:
- *   {path}   full file path          /storage/emulated/0/Roms/psp/Game.iso
- *   {uri}    the same as file:// URI file:///storage/emulated/0/Roms/psp/Game.iso
- *   {safuri} content:// URI for the file (needs the ROM folder to be picked in Settings). Used by the Switch emulators.
- *   {name}   file name without extension
- *   {core}   RetroArch core path for the game's platform
- *   {config} RetroArch config path
- *   {titleid} first line of the game file (for PS Vita ".psvita" files, which just hold the title id)
+ * Templates (used in [data] and the extras) are filled in at launch time:
+ *   {path}     full path of the game file, or of the game folder   /storage/emulated/0/ROMs/psp/Game.iso
+ *   {safuri}   content:// URI for the file, through the ROM folder picked in Settings (ES-DE's %ROMSAF%).
+ *              Emulators read the game this way without needing access to all files
+ *   {provider} content:// URI for the file, served by Sunset itself (ES-DE's %ROMPROVIDER%). Only the one
+ *              file can be read through it, so it doesn't suit a .cue with separate tracks
+ *   {name}     file name without extension
+ *   {content}  the file's first line: the title id in a .psvita file, the app id in a .steam file
+ *   {store}    the store a Windows game file is from, by its extension: STEAM, EPIC, GOG, AMAZON or
+ *              CUSTOM_GAME (.pcgame)
+ *   {package}  the emulator's package name
+ *   {core}     RetroArch core path for the game's platform
+ *   {config}   RetroArch config path
+ * content:// URIs are shared with the emulator for reading, wherever they are in the intent.
+ */
+data class Launch(
+    /** null starts the activity without an action. */
+    val action: String? = Intent.ACTION_MAIN,
+    val categories: List<String> = emptyList(),
+    val data: String? = null,
+    val extras: List<Pair<String, String>> = emptyList(),
+    val boolExtras: List<Pair<String, Boolean>> = emptyList(),
+    /** Whole-number extras: the template has to fill in to a number (GameNative's app id). */
+    val intExtras: List<Pair<String, String>> = emptyList(),
+    /** Extras that are a list of strings (Vita3K wants its command line as one). */
+    val arrayExtras: List<Pair<String, List<String>>> = emptyList(),
+) {
+    /** Every template in this launch. */
+    val templates: List<String>
+        get() = listOfNotNull(data) + extras.map { it.second } + intExtras.map { it.second } +
+            arrayExtras.flatMap { it.second }
+}
+
+/** A kind of game: files with one of [extensions] (lowercase), or game folders when [folders]. */
+data class GameFiles(val extensions: Set<String> = emptySet(), val folders: Boolean = false) {
+    fun matches(extension: String, isFolder: Boolean): Boolean =
+        if (isFolder) folders else extension.lowercase() in extensions
+}
+
+/**
+ * How to start an emulator with a game. The emulators are defined in
+ * `assets/systems/emulators.json`, which a file of the player's can change (see [Definitions]).
  *
- * NOTE: the activity names and extras below follow what ES-DE and Daijishō use and have not been
- * tested on a device yet. If one doesn't launch, this is the place to fix it.
+ * The launches follow the commands ES-DE uses on Android (resources/systems/android/es_systems.xml
+ * and es_find_rules.xml in its repository), which its team tests on devices. Sunset always starts
+ * the emulator in a fresh task (NEW_TASK and CLEAR_TASK), which covers ES-DE's CLEAR_TOP too.
  */
 data class Emulator(
     val id: String,
@@ -24,186 +58,49 @@ data class Emulator(
     val packageName: String,
     /** Fully-qualified activity class name. */
     val activity: String,
-    val action: String = Intent.ACTION_MAIN,
-    val data: String? = null,
-    val extras: List<Pair<String, String>> = emptyList(),
+    val launch: Launch = Launch(),
+    /**
+     * Other launches for some kinds of game, tried in order before [launch]. aPS3e, for one, is
+     * handed a game folder, a game id file and an ISO in three different ways.
+     */
+    val launchesFor: List<Pair<GameFiles, Launch>> = emptyList(),
+    /**
+     * The file extensions it can start, or null for every file of its platforms. On Windows,
+     * Winlator starts .desktop shortcuts and GameNative store files like .steam.
+     */
+    val accepts: Set<String>? = null,
+    /** Activities of older versions, tried when the installed version doesn't have [activity]. */
+    val oldActivities: List<String> = emptyList(),
     val needsCore: Boolean = false,
-    /** Extras that are a list of strings (Vita3K wants its command line as one). Templates work here too. */
-    val arrayExtras: List<Pair<String, List<String>>> = emptyList(),
     /**
      * For emulators with no known way to start a game from outside: [activity] is empty and
      * Sunset just opens the emulator, where you pick the game yourself.
      */
     val opensOnly: Boolean = activity.isEmpty(),
-)
+) {
+    fun accepts(extension: String): Boolean = accepts == null || extension.lowercase() in accepts
 
+    /** The launch for a game file with [extension] (or a game folder). */
+    fun launchFor(extension: String, isFolder: Boolean): Launch =
+        launchesFor.firstOrNull { (files, _) -> files.matches(extension, isFolder) }?.second ?: launch
+}
+
+/** The emulators Sunset knows, as [Definitions] read them. */
 object Emulators {
-    private const val RETROARCH_ACTIVITY = "com.retroarch.browser.retroactivity.RetroActivityFuture"
+    private class Known(val all: List<Emulator>) {
+        val byId = all.associateBy { it.id }
+    }
 
-    private fun retroArch(id: String, name: String, packageName: String) = Emulator(
-        id = id,
-        name = name,
-        packageName = packageName,
-        activity = RETROARCH_ACTIVITY,
-        extras = listOf(
-            "ROM" to "{path}",
-            "LIBRETRO" to "{core}",
-            "CONFIGFILE" to "{config}",
-        ),
-        needsCore = true,
-    )
+    @Volatile
+    private var known = Known(emptyList())
 
-    val all: List<Emulator> = listOf(
-        retroArch("retroarch64", "RetroArch (64-bit)", "com.retroarch.aarch64"),
-        retroArch("retroarch", "RetroArch", "com.retroarch"),
-        Emulator(
-            id = "dolphin",
-            name = "Dolphin",
-            packageName = "org.dolphinemu.dolphinemu",
-            activity = "org.dolphinemu.dolphinemu.ui.main.MainActivity",
-            action = Intent.ACTION_VIEW,
-            extras = listOf("AutoStartFile" to "{path}"),
-        ),
-        Emulator(
-            id = "eden",
-            name = "Eden",
-            packageName = "dev.eden.eden_emulator",
-            activity = "org.yuzu.yuzu_emu.activities.EmulationActivity",
-            action = Intent.ACTION_VIEW,
-            data = "{safuri}",
-        ),
-        Emulator(
-            id = "yuzu",
-            name = "Yuzu",
-            packageName = "org.yuzu.yuzu_emu",
-            activity = "org.yuzu.yuzu_emu.activities.EmulationActivity",
-            action = Intent.ACTION_VIEW,
-            data = "{safuri}",
-        ),
-        Emulator(
-            id = "yuzuea",
-            name = "Yuzu Early Access",
-            packageName = "org.yuzu.yuzu_emu.ea",
-            activity = "org.yuzu.yuzu_emu.activities.EmulationActivity",
-            action = Intent.ACTION_VIEW,
-            data = "{safuri}",
-        ),
-        Emulator(
-            id = "sudachi",
-            name = "Sudachi",
-            packageName = "org.sudachi.sudachi_emu",
-            activity = "org.sudachi.sudachi_emu.activities.EmulationActivity",
-            action = Intent.ACTION_VIEW,
-            data = "{safuri}",
-        ),
-        Emulator(
-            id = "ppsspp",
-            name = "PPSSPP",
-            packageName = "org.ppsspp.ppsspp",
-            activity = "org.ppsspp.ppsspp.PpssppActivity",
-            action = Intent.ACTION_VIEW,
-            data = "{uri}",
-        ),
-        Emulator(
-            id = "ppssppgold",
-            name = "PPSSPP Gold",
-            packageName = "org.ppsspp.ppssppgold",
-            activity = "org.ppsspp.ppsspp.PpssppActivity",
-            action = Intent.ACTION_VIEW,
-            data = "{uri}",
-        ),
-        Emulator(
-            id = "armsx2",
-            name = "ARMSX2",
-            packageName = "com.armsx2",
-            activity = "",
-        ),
-        Emulator(
-            id = "armsx2play",
-            name = "ARMSX2 (Play Store)",
-            packageName = "come.nanodata.armsx2",
-            activity = "",
-        ),
-        Emulator(
-            id = "vita3k",
-            name = "Vita3K",
-            packageName = "org.vita3k.emulator",
-            activity = "org.vita3k.emulator.Emulator",
-            arrayExtras = listOf("AppStartParameters" to listOf("-r", "{titleid}")),
-        ),
-        Emulator(
-            id = "hakux",
-            name = "hakuX",
-            packageName = "com.rfandango.haku_x",
-            activity = "",
-        ),
-        Emulator(
-            id = "xendroidplus",
-            name = "Xendroid Plus",
-            packageName = "xendroid.compose.fork",
-            activity = "xendroid.compose.EmulatorHostActivity",
-            action = Intent.ACTION_VIEW,
-            extras = listOf("game_uri" to "{path}"),
-        ),
-        Emulator(
-            id = "xendroid",
-            name = "Xendroid",
-            packageName = "xendroid.compose",
-            activity = "xendroid.compose.EmulatorHostActivity",
-            action = Intent.ACTION_VIEW,
-            extras = listOf("game_uri" to "{path}"),
-        ),
-        Emulator(
-            id = "nethersx2",
-            name = "NetherSX2 / AetherSX2",
-            packageName = "xyz.aethersx2.android",
-            activity = "xyz.aethersx2.android.EmulationActivity",
-            extras = listOf("bootPath" to "{path}"),
-        ),
-        Emulator(
-            id = "duckstation",
-            name = "DuckStation",
-            packageName = "com.github.stenzek.duckstation",
-            activity = "com.github.stenzek.duckstation.EmulationActivity",
-            extras = listOf("bootPath" to "{path}"),
-        ),
-        Emulator(
-            id = "melonds",
-            name = "melonDS",
-            packageName = "me.magnum.melonds",
-            activity = "me.magnum.melonds.ui.emulator.EmulatorActivity",
-            action = "me.magnum.melonds.LAUNCH_ROM",
-            extras = listOf("uri" to "{uri}"),
-        ),
-        Emulator(
-            id = "drastic",
-            name = "DraStic",
-            packageName = "com.dsemu.drastic",
-            activity = "com.dsemu.drastic.DraSticActivity",
-            action = Intent.ACTION_VIEW,
-            data = "{path}",
-        ),
-        Emulator(
-            id = "flycast",
-            name = "Flycast",
-            packageName = "com.flycast.emulator",
-            activity = "com.flycast.emulator.MainActivity",
-            action = Intent.ACTION_VIEW,
-            data = "{uri}",
-        ),
-        Emulator(
-            id = "mupen64plusfz",
-            name = "Mupen64Plus FZ",
-            packageName = "org.mupen64plusae.v3.fzurita",
-            activity = "paulscode.android.mupen64plusae.SplashActivity",
-            action = Intent.ACTION_VIEW,
-            data = "{uri}",
-        ),
-    )
+    val all: List<Emulator> get() = known.all
 
-    private val byIdMap = all.associateBy { it.id }
+    fun install(list: List<Emulator>) {
+        known = Known(list)
+    }
 
-    fun byId(id: String): Emulator? = byIdMap[id]
+    fun byId(id: String): Emulator? = known.byId[id]
 
     /** Emulators that make sense for [platform], in preference order. */
     fun candidates(platform: Platform): List<Emulator> =
@@ -211,11 +108,30 @@ object Emulators {
 
     /**
      * The emulator that will be used for [platform]: the user's explicit choice if there is one,
-     * otherwise the first installed candidate.
+     * otherwise the first installed candidate. With an [extension], only emulators that can start
+     * such a file count.
      */
-    fun resolve(platform: Platform, choices: Map<String, String>, installed: Set<String>): Emulator? {
-        val options = candidates(platform)
+    fun resolve(platform: Platform, choices: Map<String, String>, installed: Set<String>, extension: String? = null): Emulator? {
+        val options = candidates(platform).filter { extension == null || it.accepts(extension) }
         val chosen = choices[platform.id]?.let { id -> options.firstOrNull { it.id == id } }
         return chosen ?: options.firstOrNull { it.id in installed }
     }
+
+    /**
+     * The emulator that starts [game]: the one picked for this game if it is installed and suits
+     * it, otherwise the platform's (see [resolve]).
+     */
+    fun forGame(game: Game, platform: Platform, choices: Map<String, String>, installed: Set<String>): Emulator? {
+        val own = game.emulatorId?.let { byId(it) }?.takeIf { it.id in installed && it in candidates(platform, game) }
+        return own ?: resolve(platform, choices, installed, extensionOf(game))
+    }
+
+    /** The [candidates] that can start [game]'s file. */
+    fun candidates(platform: Platform, game: Game): List<Emulator> {
+        val extension = extensionOf(game)
+        return candidates(platform).filter { extension == null || it.accepts(extension) }
+    }
+
+    private fun extensionOf(game: Game): String? =
+        game.path?.substringAfterLast('/')?.substringAfterLast('.', "")?.lowercase()
 }

@@ -65,10 +65,39 @@ class Prefs(context: Context) {
         get() = sp.getBoolean("bg_animate", true)
         set(value) = sp.edit().putBoolean("bg_animate", value).apply()
 
+    /** The RetroAchievements account: the user name and their web API key (from the site's control panel). */
+    var raUser: String?
+        get() = sp.getString("ra_user", null)
+        set(value) = sp.edit().apply { if (value == null) remove("ra_user") else putString("ra_user", value) }.apply()
+
+    var raKey: String?
+        get() = sp.getString("ra_key", null)
+        set(value) = sp.edit().apply { if (value == null) remove("ra_key") else putString("ra_key", value) }.apply()
+
+    /** Menu sounds (see ui/Feedback). */
+    var sounds: Boolean
+        get() = sp.getBoolean("sounds", true)
+        set(value) = sp.edit().putBoolean("sounds", value).apply()
+
+    /** Their volume, 0 to 1, on top of the device's media volume. */
+    var soundVolume: Float
+        get() = sp.getFloat("sound_volume", 0.6f)
+        set(value) = sp.edit().putFloat("sound_volume", value).apply()
+
+    /** A short vibration with each sound. */
+    var vibration: Boolean
+        get() = sp.getBoolean("vibration", true)
+        set(value) = sp.edit().putBoolean("vibration", value).apply()
+
     var menuStyle: MenuStyle
         get() = runCatching { MenuStyle.valueOf(sp.getString("menu_style", "") ?: "") }
             .getOrDefault(MenuStyle.CAROUSEL)
         set(value) = sp.edit().putString("menu_style", value.name).apply()
+
+    var appTheme: AppTheme
+        get() = runCatching { AppTheme.valueOf(sp.getString("app_theme", "") ?: "") }
+            .getOrDefault(AppTheme.MODERN)
+        set(value) = sp.edit().putString("app_theme", value.name).apply()
 
     /** Hide the platform chips except for a moment after switching platforms with L1 / R1. */
     var autoHidePlatforms: Boolean
@@ -105,6 +134,30 @@ class Prefs(context: Context) {
         get() = sp.getFloat("art_dim", 0.5f)
         set(value) = sp.edit().putFloat("art_dim", value).apply()
 
+    /** The user's ScreenScraper account, for game descriptions and videos (their own daily quota). */
+    var screenScraperUser: String?
+        get() = sp.getString("ss_user", null)
+        set(value) = sp.edit().putString("ss_user", value).apply()
+
+    var screenScraperPassword: String?
+        get() = sp.getString("ss_password", null)
+        set(value) = sp.edit().putString("ss_password", value).apply()
+
+    /** Download and play a short gameplay video of the game in focus. */
+    var gameVideos: Boolean
+        get() = sp.getBoolean("game_videos", true)
+        set(value) = sp.edit().putBoolean("game_videos", value).apply()
+
+    /** ES-DE's folder: null for the usual place (ES-DE on internal storage), [EsDe.OFF] to not use ES-DE. */
+    var esDeFolder: String?
+        get() = sp.getString("esde_folder", null)
+        set(value) = sp.edit().apply { if (value == null) remove("esde_folder") else putString("esde_folder", value) }.apply()
+
+    /** Ids of games whose cover the player removed, so ES-DE's cover isn't put back. */
+    var esDeCoverSkip: Set<String>
+        get() = sp.getStringSet("esde_cover_skip", emptySet())?.toSet() ?: emptySet()
+        set(value) = sp.edit().putStringSet("esde_cover_skip", value).apply()
+
     /** Ids of games the hero image lookup has already tried. */
     var heroTried: Set<String>
         get() = sp.getStringSet("hero_tried", emptySet())?.toSet() ?: emptySet()
@@ -113,6 +166,27 @@ class Prefs(context: Context) {
     var showDock: Boolean
         get() = sp.getBoolean("show_dock", true)
         set(value) = sp.edit().putBoolean("show_dock", value).apply()
+
+    /** Home view: the milestones (see [milestones]) whose "trophy unlocked" banner has been shown. */
+    var milestonesSeen: Set<String>
+        get() = sp.getStringSet("milestones_seen", emptySet())?.toSet() ?: emptySet()
+        set(value) = sp.edit().putStringSet("milestones_seen", value).apply()
+
+    /** Groups menu style: the sort order picked for one console. Consoles without one use [sortOrder]. */
+    var groupSorts: Map<String, SortOrder>
+        get() = try {
+            val json = JSONObject(sp.getString("group_sorts", null) ?: "{}")
+            json.keys().asSequence()
+                .mapNotNull { key -> runCatching { key to SortOrder.valueOf(json.getString(key)) }.getOrNull() }
+                .toMap()
+        } catch (e: Exception) {
+            emptyMap()
+        }
+        set(value) {
+            val json = JSONObject()
+            value.forEach { (groupId, order) -> json.put(groupId, order.name) }
+            sp.edit().putString("group_sorts", json.toString()).apply()
+        }
 
     /** Ids of the apps in the dock, in order (tiles view only). */
     var dockIds: List<Long>
@@ -154,11 +228,11 @@ class Prefs(context: Context) {
         return result
     }
 
-    /** Replaces all settings with those from [json]. The API key stays as it is. */
+    /** Replaces all settings with those from [json]. The API key and the ScreenScraper account stay as they are. */
     fun importJson(json: JSONObject) {
         val editor = sp.edit()
         for (key in sp.all.keys) {
-            if (key != "steamgriddb_key") editor.remove(key)
+            if (key !in KEPT_ON_RESTORE) editor.remove(key)
         }
         for (key in json.keys()) {
             if (key in EXCLUDED_FROM_BACKUP) continue
@@ -181,15 +255,35 @@ class Prefs(context: Context) {
     }
 
     private companion object {
-        val EXCLUDED_FROM_BACKUP = setOf("steamgriddb_key", "art_tried", "hero_tried")
+        const val EMULATOR_PREFIX = "emu_"
+
+        /** Secrets stay on the device: a backup file can end up in a chat or a cloud drive. */
+        val KEPT_ON_RESTORE = setOf("steamgriddb_key", "ss_user", "ss_password", "ra_user", "ra_key")
+        val EXCLUDED_FROM_BACKUP = KEPT_ON_RESTORE + setOf("art_tried", "hero_tried", "esde_cover_skip")
+    }
+
+    /** The emulators the user explicitly picked, by platform id. Platforms left out are "automatic". */
+    fun emulatorChoices(): Map<String, String> =
+        sp.all.mapNotNull { (key, value) ->
+            if (key.startsWith(EMULATOR_PREFIX) && value is String) key.removePrefix(EMULATOR_PREFIX) to value else null
+        }.toMap()
+
+    /**
+     * Calls [onChange] with the key of every setting that changes, on the main thread. Android
+     * keeps only a weak reference to the listener, so the caller keeps the returned one.
+     */
+    fun listen(onChange: (String?) -> Unit): Any {
+        val listener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, key -> onChange(key) }
+        sp.registerOnSharedPreferenceChangeListener(listener)
+        return listener
     }
 
     /** The emulator the user explicitly picked for a platform, or null for "automatic". */
-    fun emulatorFor(platformId: String): String? = sp.getString("emu_$platformId", null)
+    fun emulatorFor(platformId: String): String? = sp.getString("$EMULATOR_PREFIX$platformId", null)
 
     fun setEmulator(platformId: String, emulatorId: String?) {
         sp.edit().apply {
-            if (emulatorId == null) remove("emu_$platformId") else putString("emu_$platformId", emulatorId)
+            if (emulatorId == null) remove("$EMULATOR_PREFIX$platformId") else putString("$EMULATOR_PREFIX$platformId", emulatorId)
         }.apply()
     }
 }

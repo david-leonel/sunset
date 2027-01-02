@@ -6,6 +6,8 @@
 .DS_Store
 build/
 /captures/
+# Emulator screenshots taken while testing
+/screenshots/
 .externalNativeBuild/
 .cxx/
 *.apk

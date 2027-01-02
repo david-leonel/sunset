@@ -8,7 +8,9 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -41,6 +43,7 @@ fun LaunchOverlay(active: Boolean, modifier: Modifier = Modifier) {
         label = "launchText",
     )
     if (reveal <= 0f && !active) return
+    val retro = LocalRetro.current
 
     Box(
         modifier
@@ -50,7 +53,20 @@ fun LaunchOverlay(active: Boolean, modifier: Modifier = Modifier) {
     ) {
         Canvas(Modifier.fillMaxSize()) {
             val radius = hypot(size.width, size.height) / 2f * reveal
-            drawCircle(color = Color.Black, radius = radius, center = center)
+            drawCircle(color = if (retro) RetroTheme.Deep else Color.Black, radius = radius, center = center)
+        }
+        // Retro: "Launching game" typed out over a bar that fills in segments, like an old loading screen.
+        if (retro) {
+            Column(
+                Modifier.align(Alignment.Center).graphicsLayer { alpha = textAlpha },
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                if (active) {
+                    RetroTypewriter("Launching game", style = MaterialTheme.typography.titleLarge, color = RetroTheme.Butter)
+                    RetroSegments(Modifier.padding(top = 20.dp))
+                }
+            }
+            return@Box
         }
         Text(
             "Launching Game...",
@@ -80,11 +96,26 @@ fun BootCurtain(visible: Boolean, modifier: Modifier = Modifier) {
         label = "bootCurtain",
     )
     if (alpha <= 0f && !visible) return
+    val retro = LocalRetro.current
     Box(
         modifier
             .fillMaxSize()
             .graphicsLayer { this.alpha = alpha }
-            .background(Color.Black)
+            .background(if (retro) RetroTheme.Butter else Color.Black)
             .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {},
-    )
+        contentAlignment = Alignment.Center,
+    ) {
+        // Retro: an hourglass and a typed-out line instead of a black screen.
+        if (retro) {
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                RetroHourglass(size = 72.dp)
+                RetroTypewriter(
+                    "Loading library",
+                    style = MaterialTheme.typography.titleLarge,
+                    color = RetroTheme.Deep,
+                    modifier = Modifier.padding(top = 20.dp),
+                )
+            }
+        }
+    }
 }

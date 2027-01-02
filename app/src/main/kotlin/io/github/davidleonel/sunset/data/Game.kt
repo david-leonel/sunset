@@ -37,4 +37,8 @@ data class Game(
     val emulatorId: String? = null,
     /** Wide "hero" image from SteamGridDB, used for the blurred artwork background. */
     val heroUri: String? = null,
+    /** Time spent in the game, over the sessions Sunset timed (see [PlayTracker]). */
+    @ColumnInfo(defaultValue = "0") val playTimeMs: Long = 0,
+    /** How many timed sessions that was. */
+    @ColumnInfo(defaultValue = "0") val playCount: Int = 0,
 )

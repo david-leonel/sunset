@@ -1,14 +1,7 @@
 package io.github.davidleonel.sunset.ui
 
-import android.Manifest
-import android.content.ClipData
-import android.content.ClipboardManager
-import android.os.Build
 import androidx.activity.compose.BackHandler
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.Crossfade
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.navigationBarsPadding
@@ -18,151 +11,88 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import io.github.davidleonel.sunset.data.AppTheme
+import io.github.davidleonel.sunset.data.BackgroundStyle
+import io.github.davidleonel.sunset.data.Game
+import io.github.davidleonel.sunset.data.GameMedia
+import io.github.davidleonel.sunset.data.MenuStyle
+import io.github.davidleonel.sunset.viewmodel.RootViewModel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
-import io.github.davidleonel.sunset.MainViewModel
-import io.github.davidleonel.sunset.data.BackgroundStyle
-import io.github.davidleonel.sunset.data.Game
-import io.github.davidleonel.sunset.data.GameKind
-import io.github.davidleonel.sunset.data.HomeApp
-import io.github.davidleonel.sunset.data.StorageAccess
 
 private enum class Screen { Games, Apps, Settings, Setup }
 
+/**
+ * The window: the background, the screen showing (each from its route, with its own view model),
+ * the launch animation over all of them, and the messages.
+ */
 @Composable
-fun SunsetRoot(vm: MainViewModel = viewModel()) {
-    val context = LocalContext.current
+fun SunsetRoot(vm: RootViewModel = viewModel()) {
     var screen by rememberSaveable { mutableStateOf(Screen.Games) }
+    // The view picked in the Groups menu style's top bar. Starts on Home every time the app starts.
+    var libraryView by rememberSaveable { mutableStateOf(LibraryView.HOME) }
     val snackbar = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
 
+    val settings by vm.settings.collectAsStateWithLifecycle()
     val entries by vm.games.collectAsStateWithLifecycle()
-    val romRoots by vm.romRoots.collectAsStateWithLifecycle()
-    val hasAccess by vm.hasAccess.collectAsStateWithLifecycle()
-    val isDefaultHome by vm.isDefaultHome.collectAsStateWithLifecycle()
-    val hasApiKey by vm.hasApiKey.collectAsStateWithLifecycle()
-    val artworkStatus by vm.artworkStatus.collectAsStateWithLifecycle()
-    val scanning by vm.scanning.collectAsStateWithLifecycle()
-    val installed by vm.installed.collectAsStateWithLifecycle()
-    val choices by vm.choices.collectAsStateWithLifecycle()
-    val swapAB by vm.swapAB.collectAsStateWithLifecycle()
-    val showTitles by vm.showTitles.collectAsStateWithLifecycle()
-    val menuStyle by vm.menuStyle.collectAsStateWithLifecycle()
-    val showDock by vm.showDock.collectAsStateWithLifecycle()
-    val setupDone by vm.setupDone.collectAsStateWithLifecycle()
-    val autoHidePlatforms by vm.autoHidePlatforms.collectAsStateWithLifecycle()
-    val squareArt by vm.squareArt.collectAsStateWithLifecycle()
-    val dockIds by vm.dockIds.collectAsStateWithLifecycle()
-    val backgroundStyle by vm.backgroundStyle.collectAsStateWithLifecycle()
-    val backgroundPalette by vm.backgroundPalette.collectAsStateWithLifecycle()
-    val animateBackground by vm.animateBackground.collectAsStateWithLifecycle()
-    val sortOrder by vm.sortOrder.collectAsStateWithLifecycle()
-    val showHints by vm.showHints.collectAsStateWithLifecycle()
-    val artBlur by vm.artBlur.collectAsStateWithLifecycle()
-    val artDim by vm.artDim.collectAsStateWithLifecycle()
 
     // The image behind the games: the one in focus (reported by the games view), or the first one
     // there is, so the Apps page and the previews in Settings and Setup have something to show.
     var focusedArtwork by remember { mutableStateOf<String?>(null) }
     val previewArtwork = focusedArtwork ?: inGamesFirstArtwork(entries)
 
-    // The carousel shows everything with inGames = true, the Apps page the rest (minus hidden).
-    val inGames = remember(entries) { entries?.filter { it.inGames } }
-    val appEntries = remember(entries) {
-        entries.orEmpty().filter { !it.inGames && !it.hidden && it.kind != GameKind.ROM }
-    }
-    val hiddenApps = remember(entries) {
-        entries.orEmpty()
-            .filter { !it.inGames && it.hidden && it.kind != GameKind.ROM }
-            .sortedBy { it.title.lowercase() }
-    }
-
-    // The dock holds apps and shortcuts only, in the order the user placed them. Apps that were
-    // uninstalled since simply drop out.
-    val dockActions = remember(entries, dockIds) {
-        val byId = entries.orEmpty().associateBy { it.id }
-        DockActions(
-            apps = dockIds.mapNotNull { id -> byId[id]?.takeIf { it.kind != GameKind.ROM } },
-            candidates = entries.orEmpty()
-                .filter { it.kind != GameKind.ROM && it.id !in dockIds }
-                .sortedBy { it.title.lowercase() },
-            onAdd = vm::addToDock,
-            onRemove = vm::removeFromDock,
-            onMove = vm::moveInDock,
-        )
-    }
-
-    val artworkActions = remember(hasApiKey, squareArt) {
-        ArtworkActions(
-            hasKey = hasApiKey,
-            square = squareArt,
-            search = { vm.searchArtwork(it) },
-            grids = { vm.artworkGrids(it) },
-            apply = vm::applyArtwork,
-            applyLocal = vm::applyLocalArtwork,
-            clear = vm::clearArtwork,
-        )
-    }
-
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { vm.onResume() }
     LaunchedEffect(Unit) { vm.messages.collect { snackbar.showSnackbar(it) } }
+
+    // The Groups menu style replaces Android's status bar with its status button, so the bar stays
+    // hidden on every screen (Settings, the Apps page, the setup) instead of coming back with them.
+    if (settings.menuStyle == MenuStyle.GROUPS) HideStatusBar()
+
+    // Home, while Sunset is the home app: back to the games view, on its Home view in the Groups
+    // style. The games screens close their own overlays on the same count. The setup isn't left this
+    // way (it shows until it is done).
+    val homePresses by vm.homePresses.collectAsStateWithLifecycle()
+    LaunchedEffect(homePresses) {
+        if (homePresses > 0) {
+            screen = Screen.Games
+            libraryView = LibraryView.HOME
+        }
+    }
 
     // This app can be the home screen, so "back" must never close it.
     BackHandler { if (screen != Screen.Games) screen = Screen.Games }
 
-    val folderPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
-        if (uri != null) vm.onFolderPicked(uri)
-    }
-    val legacyPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
-        vm.onResume()
-    }
-    val requestAccess: () -> Unit = {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            context.startActivity(StorageAccess.allFilesSettingsIntent(context))
-        } else {
-            legacyPermission.launch(Manifest.permission.READ_EXTERNAL_STORAGE)
-        }
-    }
-    val pickFolder: () -> Unit = { folderPicker.launch(null) }
-
-    val backupWriter = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/zip")) { uri ->
-        if (uri != null) vm.exportBackup(uri)
-    }
-    val backupReader = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        if (uri != null) vm.restoreBackup(uri)
-    }
-    val copyDebugInfo: () -> Unit = {
-        val clipboard = context.getSystemService(ClipboardManager::class.java)
-        clipboard?.setPrimaryClip(ClipData.newPlainText("Sunset debug info", vm.debugInfo()))
-        scope.launch { snackbar.showSnackbar("Debug info copied") }
-    }
-    val changeHomeApp: () -> Unit = { runCatching { context.startActivity(HomeApp.settingsIntent()) } }
-
     // Launch animation: the screen goes black first, then the emulator is started. If we are still
     // here a moment later the launch failed (the message says why), so the launcher comes back.
     var launching by remember { mutableStateOf(false) }
+    var launchingGame by remember { mutableStateOf<Game?>(null) }
+    // Retro: the case flies out and the screen dissolves first, so the emulator starts a little later.
+    val launchDelay = if (settings.appTheme == AppTheme.RETRO) 650L else 300L
     fun launchWithAnimation(game: Game) {
         if (launching) return
+        Feedback.play(Cue.LAUNCH)
+        launchingGame = game
         launching = true
         scope.launch {
-            delay(300)
-            vm.launchGame(game)
+            delay(launchDelay)
+            vm.launch(game)
             delay(2500)
             launching = false
         }
@@ -187,157 +117,63 @@ fun SunsetRoot(vm: MainViewModel = viewModel()) {
 
     // The colour of the selected palette, used for the tile outline and the dock. Without a
     // background the plain device colours apply.
-    val darkTheme = isSystemInDarkTheme()
+    val darkTheme = darkLook()
     val scheme = MaterialTheme.colorScheme
-    val accent = if (backgroundStyle == BackgroundStyle.NONE || backgroundStyle == BackgroundStyle.ARTWORK) scheme.primary
-    else paletteAccent(backgroundPalette, scheme, darkTheme)
+    val accent = if (settings.backgroundStyle == BackgroundStyle.NONE || settings.backgroundStyle == BackgroundStyle.ARTWORK) scheme.primary
+    else paletteAccent(settings.backgroundPalette, scheme, darkTheme, LocalRetro.current)
 
     // Surface provides the default text/icon colour (onSurface); without it they are black.
     Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.surface) {
         Box(Modifier.fillMaxSize()) {
             // The first run always starts with the setup, whatever screen was remembered.
-            val visible = if (!setupDone) Screen.Setup else screen
+            val visible = if (!settings.setupDone) Screen.Setup else screen
             // Settings and the setup stay plain so text and previews remain easy to read.
             if (visible != Screen.Settings && visible != Screen.Setup) {
                 AppBackground(
-                    backgroundStyle, backgroundPalette, animateBackground,
-                    artworkUri = previewArtwork, artBlur = artBlur, artDim = artDim,
+                    settings.backgroundStyle, settings.backgroundPalette, settings.animateBackground,
+                    artworkUri = previewArtwork, artBlur = settings.artBlur, artDim = settings.artDim,
                 )
             }
-            Crossfade(targetState = visible, label = "screen") { current ->
-                when (current) {
-                    Screen.Games -> GamesScreen(
-                        games = inGames,
-                        hasAccess = hasAccess,
-                        romRoots = romRoots,
-                        scanning = scanning || artworkStatus != null,
-                        swapAB = swapAB,
-                        showTitles = showTitles,
-                        menuStyle = menuStyle,
-                        showDock = showDock,
-                        autoHidePlatforms = autoHidePlatforms,
-                        squareArt = squareArt,
-                        accent = accent,
-                        sortOrder = sortOrder,
-                        showHints = showHints,
-                        installedEmulators = installed,
-                        onToggleFavorite = vm::toggleFavorite,
-                        onSetGameEmulator = vm::setGameEmulator,
-                        onFocusedArtwork = { focusedArtwork = it },
-                        canUninstall = vm::canUninstall,
-                        onUninstall = vm::uninstall,
-                        dock = dockActions,
-                        onLaunch = { launchWithAnimation(it) },
-                        onLaunchApp = vm::launchGame,
-                        onRename = vm::rename,
-                        onMoveToApps = vm::moveToApps,
-                        artwork = artworkActions,
-                        onOpenApps = { screen = Screen.Apps },
-                        onOpenSettings = { screen = Screen.Settings },
-                        onRequestAccess = requestAccess,
-                        onPickFolder = pickFolder,
-                    )
-                    Screen.Apps -> AppsScreen(
-                        apps = appEntries,
-                        swapAB = swapAB,
-                        onLaunch = vm::launchGame,
-                        onAddToGames = vm::moveToGames,
-                        onHide = vm::hideApp,
-                        canUninstall = vm::canUninstall,
-                        onUninstall = vm::uninstall,
-                        onRemoveShortcut = vm::removeShortcut,
-                        onBack = { screen = Screen.Games },
-                        onOpenSettings = { screen = Screen.Settings },
-                    )
-                    Screen.Setup -> SetupScreen(
-                        menuStyle = menuStyle,
-                        showTitles = showTitles,
-                        autoHidePlatforms = autoHidePlatforms,
-                        squareArt = squareArt,
-                        backgroundStyle = backgroundStyle,
-                        backgroundPalette = backgroundPalette,
-                        sortOrder = sortOrder,
-                        showHints = showHints,
-                        artBlur = artBlur,
-                        artDim = artDim,
-                        previewArtwork = previewArtwork,
-                        onSortOrder = vm::setSortOrder,
-                        onShowHints = vm::setShowHints,
-                        onArtBlur = vm::setArtBlur,
-                        onArtDim = vm::setArtDim,
-                        hasAccess = hasAccess,
-                        romRoots = romRoots,
-                        hasApiKey = hasApiKey,
-                        canExit = setupDone,
-                        onMenuStyle = vm::setMenuStyle,
-                        onShowTitles = vm::setShowTitles,
-                        onAutoHidePlatforms = vm::setAutoHidePlatforms,
-                        onSquareArt = vm::setSquareArt,
-                        onBackgroundStyle = vm::setBackgroundStyle,
-                        onBackgroundPalette = vm::setBackgroundPalette,
-                        onRequestAccess = requestAccess,
-                        onPickFolder = pickFolder,
-                        onSetApiKey = vm::setApiKey,
-                        onFinish = {
-                            vm.finishSetup()
-                            screen = Screen.Games
-                        },
-                    )
-                    Screen.Settings -> SettingsScreen(
-                        romRoots = romRoots,
-                        hasAccess = hasAccess,
-                        scanning = scanning,
-                        choices = choices,
-                        installed = installed,
-                        swapAB = swapAB,
-                        showTitles = showTitles,
-                        isDefaultHome = isDefaultHome,
-                        hasApiKey = hasApiKey,
-                        artworkStatus = artworkStatus,
-                        hiddenApps = hiddenApps,
-                        menuStyle = menuStyle,
-                        showDock = showDock,
-                        autoHidePlatforms = autoHidePlatforms,
-                        onAutoHidePlatforms = vm::setAutoHidePlatforms,
-                        onRunSetup = { screen = Screen.Setup },
-                        onMenuStyle = vm::setMenuStyle,
-                        onShowDock = vm::setShowDock,
-                        squareArt = squareArt,
-                        onSquareArt = vm::setSquareArt,
-                        backgroundStyle = backgroundStyle,
-                        backgroundPalette = backgroundPalette,
-                        animateBackground = animateBackground,
-                        onBackgroundStyle = vm::setBackgroundStyle,
-                        onBackgroundPalette = vm::setBackgroundPalette,
-                        onAnimateBackground = vm::setAnimateBackground,
-                        onBack = { screen = Screen.Games },
-                        onPickFolder = pickFolder,
-                        onRemoveRoot = vm::removeRoot,
-                        onRequestAccess = requestAccess,
-                        onChangeHomeApp = changeHomeApp,
-                        onUnhideApp = vm::unhideApp,
-                        onSetApiKey = vm::setApiKey,
-                        onFetchArtwork = { vm.scrapeMissing(retryAll = true, userInitiated = true) },
-                        onRescan = { vm.rescan(userInitiated = true) },
-                        onSelectEmulator = vm::setEmulator,
-                        onSwapAB = vm::setSwapAB,
-                        onShowTitles = vm::setShowTitles,
-                        sortOrder = sortOrder,
-                        onSortOrder = vm::setSortOrder,
-                        showHints = showHints,
-                        onShowHints = vm::setShowHints,
-                        artBlur = artBlur,
-                        artDim = artDim,
-                        onArtBlur = vm::setArtBlur,
-                        onArtDim = vm::setArtDim,
-                        previewArtwork = previewArtwork,
-                        onBackup = { backupWriter.launch("Sunset-backup.zip") },
-                        onRestore = { backupReader.launch(arrayOf("application/zip", "application/x-zip-compressed", "application/octet-stream")) },
-                        onCopyDebugInfo = copyDebugInfo,
-                    )
+            // The screens can tell whether the start-up curtain still covers them.
+            CompositionLocalProvider(LocalCurtainUp provides !coversReady) {
+                Crossfade(targetState = visible, label = "screen") { current ->
+                    when (current) {
+                        Screen.Games -> GamesRoute(
+                            libraryView = libraryView,
+                            onViewChange = { libraryView = it },
+                            accent = accent,
+                            homePresses = homePresses,
+                            onLaunch = { launchWithAnimation(it) },
+                            onFocusedArtwork = { focusedArtwork = it },
+                            onOpenApps = { screen = Screen.Apps },
+                            onOpenSettings = { screen = Screen.Settings },
+                        )
+                        Screen.Apps -> AppsRoute(
+                            onBack = { screen = Screen.Games },
+                            onOpenSettings = { screen = Screen.Settings },
+                        )
+                        Screen.Setup -> SetupRoute(
+                            previewArtwork = previewArtwork,
+                            onFinished = { screen = Screen.Games },
+                        )
+                        Screen.Settings -> SettingsRoute(
+                            previewArtwork = previewArtwork,
+                            onBack = { screen = Screen.Games },
+                            onRunSetup = { screen = Screen.Setup },
+                            onMessage = { scope.launch { snackbar.showSnackbar(it) } },
+                        )
+                    }
                 }
             }
-            LaunchOverlay(active = launching)
+            if (LocalRetro.current) {
+                RetroLaunchOverlay(
+                    active = launching,
+                    game = launchingGame,
+                    discPhoto = { vm.cachedMedia(it, GameMedia.DISC) },
+                )
+            } else {
+                LaunchOverlay(active = launching)
+            }
             BootCurtain(visible = !coversReady)
             SnackbarHost(
                 snackbar,

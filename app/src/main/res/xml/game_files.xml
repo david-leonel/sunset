@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The files Sunset's FileProvider can hand out: games on internal storage and SD cards, which are
+     all under /storage. Only a file Sunset grants to an emulator can be read through it. -->
+<paths>
+    <root-path
+        name="storage"
+        path="storage" />
+</paths>

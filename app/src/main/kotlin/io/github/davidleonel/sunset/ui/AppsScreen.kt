@@ -4,6 +4,7 @@ import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -14,8 +15,10 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.itemsIndexed
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -25,6 +28,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.ListItemDefaults
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -39,6 +43,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
@@ -65,13 +70,11 @@ fun AppsScreen(
     onBack: () -> Unit,
     onOpenSettings: () -> Unit,
 ) {
-    var menuFor by remember { mutableStateOf<Game?>(null) }
     val firstTile = remember { FocusRequester() }
-    val sorted = remember(apps) { apps.sortedBy { it.title.lowercase() } }
 
     // Put focus on the first tile so the D-pad works straight away.
-    LaunchedEffect(sorted.isNotEmpty()) {
-        if (sorted.isNotEmpty()) runCatching { firstTile.requestFocus() }
+    LaunchedEffect(apps.isNotEmpty()) {
+        if (apps.isNotEmpty()) runCatching { firstTile.requestFocus() }
     }
 
     Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()) {
@@ -82,13 +85,56 @@ fun AppsScreen(
             IconButton(onClick = onBack) {
                 Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back to games")
             }
-            Text("Apps", style = MaterialTheme.typography.titleLarge, modifier = Modifier.padding(start = 4.dp))
+            ThemedTitle("Apps", MaterialTheme.typography.titleLarge, LocalContentColor.current, Modifier.padding(start = 4.dp))
             Spacer(Modifier.weight(1f))
             IconButton(onClick = onOpenSettings) {
                 Icon(Icons.Default.Settings, contentDescription = "Settings")
             }
         }
 
+        AppsGrid(
+            apps = apps,
+            swapAB = swapAB,
+            onLaunch = onLaunch,
+            onAddToGames = onAddToGames,
+            onHide = onHide,
+            canUninstall = canUninstall,
+            onUninstall = onUninstall,
+            onRemoveShortcut = onRemoveShortcut,
+            focusTarget = firstTile,
+            modifier = Modifier.fillMaxSize(),
+        )
+    }
+}
+
+/**
+ * The apps and shortcuts in a grid, A-Z, with the menu a long press or X / Y opens on one of them.
+ * The Apps page shows it, and so does the Groups menu style's Android view.
+ */
+@Composable
+internal fun AppsGrid(
+    apps: List<Game>,
+    swapAB: Boolean,
+    onLaunch: (Game) -> Unit,
+    onAddToGames: (Game) -> Unit,
+    onHide: (Game) -> Unit,
+    canUninstall: (Game) -> Boolean,
+    onUninstall: (Game) -> Unit,
+    onRemoveShortcut: (Game) -> Unit,
+    /** Attached to the tile at [focusTargetIndex], so the caller can put the D-pad on the grid. */
+    focusTarget: FocusRequester,
+    modifier: Modifier = Modifier,
+    focusTargetIndex: Int = 0,
+    state: LazyGridState = rememberLazyGridState(),
+    /** Reports the tile that gets the focus, by its place in the grid. */
+    onTileFocused: (Int) -> Unit = {},
+) {
+    var menuFor by remember { mutableStateOf<Game?>(null) }
+    val sorted = remember(apps) { apps.sortedBy { it.title.lowercase() } }
+    // The tiles come in as a wave from the top left when the grid shows.
+    val entrance = rememberEntrance()
+
+    Box(modifier) {
         if (sorted.isEmpty()) {
             Column(
                 Modifier.fillMaxSize().padding(32.dp),
@@ -107,6 +153,7 @@ fun AppsScreen(
         } else {
             LazyVerticalGrid(
                 columns = GridCells.Adaptive(minSize = 104.dp),
+                state = state,
                 contentPadding = PaddingValues(16.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -118,7 +165,9 @@ fun AppsScreen(
                         swapAB = swapAB,
                         onLaunch = { onLaunch(game) },
                         onMenu = { menuFor = game },
-                        modifier = if (index == 0) Modifier.focusRequester(firstTile) else Modifier,
+                        modifier = Modifier.riseInPlace(entrance, distance = 30.dp, shrink = true)
+                            .then(if (index == focusTargetIndex) Modifier.focusRequester(focusTarget) else Modifier)
+                            .onFocusChanged { if (it.isFocused) onTileFocused(index) },
                     )
                 }
             }
@@ -165,8 +214,13 @@ private fun AppTile(
     modifier: Modifier = Modifier,
 ) {
     val confirm = if (swapAB) Key.ButtonB else Key.ButtonA
+    // Retro: the moving corner brackets show which app the D-pad is on.
+    val retro = LocalRetro.current
+    var focused by remember { mutableStateOf(false) }
     Column(
         modifier
+            .onFocusChanged { focused = it.isFocused }
+            .then(if (retro) Modifier.focusBrackets({ focused }) else Modifier)
             .clip(MaterialTheme.shapes.large)
             .onPreviewKeyEvent { event ->
                 if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
@@ -180,7 +234,7 @@ private fun AppTile(
             .padding(12.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        EntryIcon(game, size = 56.dp)
+        EntryIcon(game, size = 56.dp, modifier = Modifier.focusPop(focused, amount = 0.14f, lift = 3.dp))
         Text(
             game.title,
             style = MaterialTheme.typography.labelMedium,

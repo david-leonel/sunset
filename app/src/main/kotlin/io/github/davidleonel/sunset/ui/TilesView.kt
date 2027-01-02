@@ -16,6 +16,7 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -24,7 +25,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.github.davidleonel.sunset.data.Game
 import kotlin.math.floor
@@ -53,6 +53,8 @@ fun TileRow(
 ) {
     val listState = rememberLazyListState()
     val quiet = MaterialTheme.colorScheme.outlineVariant
+    // The tiles come in one after the other, from the left, when the row shows.
+    val entrance = rememberEntrance()
 
     // Everything is measured here, at the top of the scope: maxWidth / maxHeight can't be read
     // inside the nested lambdas below.
@@ -112,10 +114,13 @@ fun TileRow(
                         },
                         label = "tileRing",
                     )
+                    // Retro: the cover's own frame and brackets show the selection instead of a rounded ring.
+                    val retro = LocalRetro.current
                     Box(
                         Modifier
+                            .riseInPlace(entrance, distance = 48.dp, shrink = true)
                             .size(slotWidth, tileSlotHeight)
-                            .border(3.dp, ring, RoundedCornerShape(inset + 20.dp))
+                            .then(if (retro) Modifier else Modifier.border(3.dp, ring, RoundedCornerShape(inset + 20.dp)))
                             .padding(inset),
                     ) {
                         GameCard(
@@ -123,6 +128,7 @@ fun TileRow(
                             onClick = { if (selected) onLaunch(game) else onSelect(index) },
                             onLongClick = { onEdit(game) },
                             dim = { 0f },
+                            highlight = { selected && active },
                             shape = RoundedCornerShape(20.dp),
                             modifier = Modifier.fillMaxSize(),
                         )
@@ -132,12 +138,7 @@ fun TileRow(
 
             if (showTitles && selectedGame != null) {
                 Column(Modifier.padding(start = sidePad + inset + 4.dp, end = margin, top = 12.dp)) {
-                    Text(
-                        selectedGame.title,
-                        style = MaterialTheme.typography.titleMedium,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
+                    ThemedTitle(selectedGame.title, MaterialTheme.typography.titleMedium, LocalContentColor.current)
                     Text(
                         selectedGame.subtitle(),
                         style = MaterialTheme.typography.bodyMedium,

@@ -61,6 +61,10 @@ interface GameDao {
     @Query("UPDATE games SET title = :title WHERE id = :id")
     suspend fun setTitle(id: Long, title: String)
 
+    /** The game's file moved: the same row, with everything saved for it, now points at [path]. */
+    @Query("UPDATE games SET path = :path WHERE id = :id")
+    suspend fun setPath(id: Long, path: String)
+
     @Query("UPDATE games SET favorite = :favorite WHERE id = :id")
     suspend fun setFavorite(id: Long, favorite: Boolean)
 
@@ -78,4 +82,11 @@ interface GameDao {
 
     @Query("UPDATE games SET lastPlayed = :time WHERE id = :id")
     suspend fun markPlayed(id: Long, time: Long)
+
+    @Query("UPDATE games SET inGames = :inGames, hidden = :hidden WHERE id = :id")
+    suspend fun setPlacement(id: Long, inGames: Boolean, hidden: Boolean)
+
+    /** Adds one timed session to a game's play time. */
+    @Query("UPDATE games SET playTimeMs = playTimeMs + :durationMs, playCount = playCount + 1 WHERE id = :id")
+    suspend fun addPlayTime(id: Long, durationMs: Long)
 }

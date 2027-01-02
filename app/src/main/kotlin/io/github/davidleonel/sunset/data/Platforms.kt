@@ -4,6 +4,10 @@ package io.github.davidleonel.sunset.data
  * A game system. [folders] are the folder names (lowercase) that are recognised inside the ROM
  * folder, following the naming used by ES-DE / Daijishō ("psx", "gc", "snes", ...).
  * [emulators] is the preference order of emulator ids (see [Emulators]).
+ * [recomp] marks games that run natively instead of in an emulator (the Groups menu style lists
+ * them under Recomps instead of Emulation).
+ * [folderGames] are the extensions of folders that are one game each ("Demon's Souls.ps3"), which
+ * the scanner lists instead of looking inside.
  */
 data class Platform(
     val id: String,
@@ -12,43 +16,46 @@ data class Platform(
     val extensions: Set<String>,
     val emulators: List<String>,
     val retroArchCore: String? = null,
+    val recomp: Boolean = false,
+    val folderGames: Set<String> = emptySet(),
+    /** ScreenScraper's id for the system, to look its games up there. */
+    val screenScraperId: Int? = null,
 )
 
+/**
+ * The systems Sunset knows: those in `assets/systems/platforms.json` (which a file of the player's
+ * can change, see [Definitions]), then the two whose games aren't files in a system folder.
+ */
 object Platforms {
-    private val RA = listOf("retroarch64", "retroarch")
-    private val ZIP = setOf("zip", "7z")
-
-    val all: List<Platform> = listOf(
-        Platform("nes", "Nintendo Entertainment System", listOf("nes", "famicom"), setOf("nes", "unf", "unif") + ZIP, RA, "fceumm_libretro_android.so"),
-        Platform("snes", "Super Nintendo", listOf("snes", "sfc", "superfamicom"), setOf("sfc", "smc", "fig", "swc") + ZIP, RA, "snes9x_libretro_android.so"),
-        Platform("n64", "Nintendo 64", listOf("n64"), setOf("n64", "z64", "v64") + ZIP, listOf("mupen64plusfz") + RA, "mupen64plus_next_gles3_libretro_android.so"),
-        Platform("gb", "Game Boy", listOf("gb", "gameboy"), setOf("gb") + ZIP, RA, "gambatte_libretro_android.so"),
-        Platform("gbc", "Game Boy Color", listOf("gbc"), setOf("gbc") + ZIP, RA, "gambatte_libretro_android.so"),
-        Platform("gba", "Game Boy Advance", listOf("gba"), setOf("gba") + ZIP, RA, "mgba_libretro_android.so"),
-        Platform("nds", "Nintendo DS", listOf("nds", "ds"), setOf("nds", "dsi"), listOf("melonds", "drastic")),
-        Platform("gc", "Nintendo GameCube", listOf("gc", "gamecube"), setOf("iso", "gcm", "rvz", "ciso", "gcz", "wia", "tgc"), listOf("dolphin")),
-        Platform("wii", "Nintendo Wii", listOf("wii"), setOf("iso", "rvz", "wbfs", "wia", "ciso", "gcz"), listOf("dolphin")),
-        Platform("switch", "Nintendo Switch", listOf("switch", "nsw"), setOf("nsp", "xci", "nro"), listOf("eden", "yuzu", "yuzuea", "sudachi")),
-        Platform("psx", "PlayStation", listOf("psx", "ps1", "psone", "playstation"), setOf("cue", "chd", "iso", "pbp", "m3u"), listOf("duckstation") + RA, "pcsx_rearmed_libretro_android.so"),
-        Platform("ps2", "PlayStation 2", listOf("ps2"), setOf("iso", "chd", "cso", "gz"), listOf("armsx2", "armsx2play", "nethersx2")),
-        Platform("psvita", "PlayStation Vita", listOf("psvita", "vita"), setOf("psvita"), listOf("vita3k")),
-        Platform("psp", "PlayStation Portable", listOf("psp"), setOf("iso", "cso", "pbp", "chd"), listOf("ppsspp", "ppssppgold") + RA, "ppsspp_libretro_android.so"),
-        Platform("genesis", "Sega Genesis / Mega Drive", listOf("genesis", "megadrive", "md"), setOf("md", "gen", "smd", "bin") + ZIP, RA, "genesis_plus_gx_libretro_android.so"),
-        Platform("mastersystem", "Sega Master System", listOf("mastersystem", "sms"), setOf("sms") + ZIP, RA, "genesis_plus_gx_libretro_android.so"),
-        Platform("gamegear", "Sega Game Gear", listOf("gamegear", "gg"), setOf("gg") + ZIP, RA, "genesis_plus_gx_libretro_android.so"),
-        Platform("saturn", "Sega Saturn", listOf("saturn"), setOf("cue", "chd", "iso", "mdf"), RA, "yabasanshiro_libretro_android.so"),
-        Platform("dreamcast", "Sega Dreamcast", listOf("dreamcast", "dc"), setOf("cdi", "gdi", "chd", "cue"), listOf("flycast") + RA, "flycast_libretro_android.so"),
-        Platform("pcengine", "PC Engine / TurboGrafx-16", listOf("pcengine", "tg16", "pce"), setOf("pce", "sgx") + ZIP, RA, "mednafen_pce_fast_libretro_android.so"),
-        Platform("neogeo", "Neo Geo", listOf("neogeo"), ZIP, RA, "fbneo_libretro_android.so"),
-        Platform("arcade", "Arcade", listOf("arcade", "mame", "fbneo", "fba"), ZIP, RA, "fbneo_libretro_android.so"),
-        Platform("xbox", "Xbox", listOf("xbox"), setOf("iso", "xiso"), listOf("hakux")),
-        Platform("xbox360", "Xbox 360", listOf("xbox360"), setOf("iso", "zar", "xex"), listOf("xendroidplus", "xendroid")),
-        Platform("atari2600", "Atari 2600", listOf("atari2600"), setOf("a26", "bin") + ZIP, RA, "stella_libretro_android.so"),
+    /** Found by their own code, not by folder, so they are defined here and can't be changed. */
+    private val BUILT_IN = listOf(
+        // Switch games built by Peanuts Native. They have no folder of their own: RomScanner finds the
+        // app's ".nutshell" entries wherever they are (see PeanutsNative). Peanuts Native builds Switch
+        // games, so ScreenScraper looks them up as Switch games.
+        Platform(
+            PeanutsNative.PLATFORM_ID, "Peanuts Native", emptyList(), setOf(PeanutsNative.EXTENSION),
+            listOf("peanutsnative"), recomp = true, screenScraperId = 225,
+        ),
+        // Ports that Recompa installed as Android apps. They are found among the installed apps, not
+        // in folders, and start like any app (see Recompa).
+        Platform(Recompa.PLATFORM_ID, "Recompa", emptyList(), emptySet(), emptyList(), recomp = true),
     )
 
-    private val byIdMap = all.associateBy { it.id }
+    private class Known(list: List<Platform>) {
+        val all = list.filter { platform -> BUILT_IN.none { it.id == platform.id } } + BUILT_IN
+        val byId = all.associateBy { it.id }
+    }
 
-    fun byId(id: String?): Platform? = if (id == null) null else byIdMap[id]
+    @Volatile
+    private var known = Known(emptyList())
+
+    val all: List<Platform> get() = known.all
+
+    fun install(list: List<Platform>) {
+        known = Known(list)
+    }
+
+    fun byId(id: String?): Platform? = if (id == null) null else known.byId[id]
 
     fun byFolder(folderName: String): Platform? {
         val name = folderName.lowercase()

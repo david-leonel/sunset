@@ -28,6 +28,7 @@ class ArtworkRepository(
     private val context: Context,
     private val dao: GameDao,
     private val prefs: Prefs,
+    private val recompa: Recompa,
 ) {
     private val folder get() = File(context.filesDir, "artwork").apply { mkdirs() }
 
@@ -100,7 +101,7 @@ class ArtworkRepository(
             dao.library().filter { isAuto(it.artworkUri) }
         } else {
             dao.libraryWithoutArtwork().filter { it.id.toString() !in tried }
-        }
+        }.filter { catalogCover(it) == null } // those get the cover Recompa's catalog has (applyCatalogCovers)
         var found = 0
         try {
             for ((index, game) in todo.withIndex()) {
@@ -128,6 +129,62 @@ class ArtworkRepository(
         val best = grids.minByOrNull { abs(it.width.toFloat() / it.height.coerceAtLeast(1) - wanted) } ?: return false
         apply(game, best, prefix = "auto")
         return true
+    }
+
+    // ---- covers from Recompa's catalog ----
+
+    /** The cover Recompa's catalog has for a port it installed, if any. */
+    private fun catalogCover(game: Game): String? =
+        if (game.kind == GameKind.APP && game.platformId == Recompa.PLATFORM_ID) {
+            game.packageName?.let { recompa.portFor(it)?.cover }
+        } else {
+            null
+        }
+
+    /**
+     * Gives Recompa's ports the covers its catalog lists for them. Needs no SteamGridDB key. A cover
+     * the user removed stays removed (the game is then in the "already tried" list). Returns how many
+     * covers were added.
+     */
+    suspend fun applyCatalogCovers(): Int {
+        val tried = prefs.artTried
+        val todo = dao.libraryWithoutArtwork()
+            .filter { it.id.toString() !in tried }
+            .mapNotNull { game -> catalogCover(game)?.let { game to it } }
+        var added = 0
+        for ((game, url) in todo) {
+            val extension = url.substringBefore('?').substringAfterLast('.', "png").lowercase()
+                .takeIf { it in setOf("png", "jpg", "jpeg", "webp") } ?: "png"
+            val file = newFile(game.id, "auto", extension)
+            try {
+                download(url, file)
+                setArtwork(game.id, file)
+                added++
+            } catch (e: SgdbException) {
+                DebugLog.add("Recompa cover for ${game.title}: ${e.message}")
+            }
+        }
+        return added
+    }
+
+    // ---- covers from ScreenScraper ----
+
+    /**
+     * Gives [game] the box cover ScreenScraper has, if it still has no artwork. It counts as found
+     * automatically, so a SteamGridDB lookup may replace it later (after a rename, for example).
+     */
+    suspend fun applyScreenScraperCover(game: Game, url: String) {
+        if (dao.artworkOf(game.id) != null) return
+        val file = newFile(game.id, "auto", "png")
+        download(url, file)
+        // ScreenScraper answers a missing image with a short text, not an error code.
+        val bounds = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        android.graphics.BitmapFactory.decodeFile(file.path, bounds)
+        if (bounds.outWidth <= 0) {
+            file.delete()
+            return
+        }
+        setArtwork(game.id, file)
     }
 
     // ---- hero images (for the "Game artwork" background) ----

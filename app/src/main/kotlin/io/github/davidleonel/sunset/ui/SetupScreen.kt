@@ -1,7 +1,6 @@
 package io.github.davidleonel.sunset.ui
 
 import androidx.activity.compose.BackHandler
-import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
@@ -34,6 +33,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -54,7 +54,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -63,13 +62,14 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.style.LineHeightStyle
 import androidx.compose.ui.unit.sp
+import io.github.davidleonel.sunset.data.AppTheme
 import io.github.davidleonel.sunset.data.BackgroundPalette
 import io.github.davidleonel.sunset.data.BackgroundStyle
 import io.github.davidleonel.sunset.data.MenuStyle
 import io.github.davidleonel.sunset.data.RomRoot
 import io.github.davidleonel.sunset.data.SortOrder
 
-private enum class Step { Welcome, Menu, Titles, Shape, Sort, Platforms, Hints, Background, ArtBackdrop, Colors, Access, Folders, Artwork, Done }
+private enum class Step { Welcome, Theme, Menu, Titles, Shape, Sort, Platforms, Hints, Background, ArtBackdrop, Colors, Access, Folders, Artwork, Done }
 
 /**
  * First-run setup: one question per page, each with small live previews. Choices are saved
@@ -78,6 +78,9 @@ private enum class Step { Welcome, Menu, Titles, Shape, Sort, Platforms, Hints, 
  */
 @Composable
 fun SetupScreen(
+    appTheme: AppTheme,
+    onAppTheme: (AppTheme) -> Unit,
+    animateBackground: Boolean,
     menuStyle: MenuStyle,
     showTitles: Boolean,
     autoHidePlatforms: Boolean,
@@ -121,6 +124,7 @@ fun SetupScreen(
             }
         }
     }
+    val retro = LocalRetro.current
     var stepIndex by rememberSaveable { mutableIntStateOf(0) }
     val index = stepIndex.coerceIn(0, steps.lastIndex)
     val step = steps[index]
@@ -167,17 +171,34 @@ fun SetupScreen(
                 Modifier.fillMaxSize().verticalScroll(rememberScrollState()),
             ) {
                 val (title, description) = pageText(step)
+                val entrance = rememberEntrance()
                 Column(Modifier.onSizeChanged { headerPx = it.height }) {
-                    Text(title, style = MaterialTheme.typography.headlineMedium)
+                    ThemedTitle(title, MaterialTheme.typography.headlineMedium, LocalContentColor.current, maxLines = 2)
                     Text(
                         description,
                         style = MaterialTheme.typography.bodyLarge,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(top = 8.dp, bottom = 16.dp),
+                        modifier = Modifier.padding(top = 8.dp, bottom = 16.dp).riseInPlace(entrance, distance = 16.dp),
                     )
                 }
                 when (step) {
                     Step.Welcome, Step.Done -> Unit
+
+                    // Each card is drawn in its own theme, so both can be compared side by side.
+                    Step.Theme -> OptionCards(
+                        availableHeight = cardsHeight,
+                        options = AppTheme.entries,
+                        selected = appTheme,
+                        onSelect = onAppTheme,
+                        label = { it.label },
+                    ) { option, isSelected ->
+                        SunsetTheme(option) {
+                            ThemePreview(
+                                backgroundStyle, backgroundPalette, animated = isSelected && animateBackground,
+                                artworkUri = previewArtwork, artBlur = artBlur, artDim = artDim,
+                            )
+                        }
+                    }
 
                     Step.Menu -> OptionCards(
                         availableHeight = cardsHeight,
@@ -185,7 +206,13 @@ fun SetupScreen(
                         selected = menuStyle,
                         onSelect = onMenuStyle,
                         label = { it.label },
-                    ) { option, _ -> if (option == MenuStyle.CAROUSEL) CarouselPreview() else TilesPreview() }
+                    ) { option, _ ->
+                        when (option) {
+                            MenuStyle.CAROUSEL -> CarouselPreview()
+                            MenuStyle.TILES -> TilesPreview()
+                            MenuStyle.GROUPS -> GroupsPreview()
+                        }
+                    }
 
                     Step.Titles -> OptionCards(
                         availableHeight = cardsHeight,
@@ -232,7 +259,7 @@ fun SetupScreen(
                         options = BackgroundStyle.values().toList(),
                         selected = backgroundStyle,
                         onSelect = onBackgroundStyle,
-                        label = { it.label },
+                        label = { it.title(retro) },
                     ) { option, isSelected ->
                         if (option == BackgroundStyle.NONE) {
                             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -286,7 +313,7 @@ fun SetupScreen(
                         options = BackgroundPalette.values().toList(),
                         selected = backgroundPalette,
                         onSelect = onBackgroundPalette,
-                        label = { if (it == BackgroundPalette.DEVICE) "Device colors" else it.label },
+                        label = { if (it == BackgroundPalette.DEVICE) (if (retro) "Theme colors" else "Device colors") else it.label },
                     ) { option, isSelected ->
                         AppBackground(backgroundStyle, option, animated = isSelected)
                     }
@@ -349,8 +376,12 @@ private fun pageText(step: Step): Pair<String, String> = when (step) {
     Step.Welcome -> "Welcome to Sunset" to
         "A games launcher for your handheld that follows Material You. A few quick choices to make it yours. " +
         "You can change all of them later in Settings."
+    Step.Theme -> "Pick a theme" to
+        "Modern follows Material You: your wallpaper's colors, rounded shapes and the system font. " +
+        "Retro brings pixel fonts, warm 70s colors, pixel corners and pixel-art backgrounds."
     Step.Menu -> "How should your games look?" to
-        "Carousel keeps one game in the centre. Tiles shows a row you scroll through, with an app dock along the bottom."
+        "Carousel keeps one game in the centre. Tiles shows a row you scroll through, with an app dock along the bottom. " +
+        "Groups shows one console at a time: press its name to pick another from a menu."
     Step.Titles -> "Show game titles?" to "Titles can appear under the artwork, or you can keep it to artwork only."
     Step.Shape -> "Cover shape" to
         "Most covers on SteamGridDB are portrait like a game box. Square covers suit cartridges, discs and apps. " +
@@ -410,6 +441,8 @@ private fun <T> OptionCards(
         while (perRow < maxPerRow && (previewFor(perRow) < cardWidth(perRow) / 2.2f) && cardWidth(perRow + 1) >= 96.dp) perRow++
         val cardW = cardWidth(perRow)
         val previewHeight = previewFor(perRow).coerceIn(cardW / 2.6f, cardW / 1.6f)
+        // A new page (the cards live inside the page's key) brings its cards in as a wave.
+        val entrance = rememberEntrance()
         Column(verticalArrangement = Arrangement.spacedBy(gap)) {
             options.chunked(perRow).forEach { rowOptions ->
                 Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -419,7 +452,7 @@ private fun <T> OptionCards(
                             label = label(option),
                             onClick = { onSelect(option) },
                             previewHeight = previewHeight,
-                            modifier = Modifier.weight(1f),
+                            modifier = Modifier.weight(1f).riseInPlace(entrance, distance = 40.dp, shrink = true),
                         ) { preview(option, option == selected) }
                     }
                     // Keeps the cards of a short last row the same width as the others.
@@ -441,7 +474,6 @@ private fun OptionCard(
 ) {
     val interaction = remember { MutableInteractionSource() }
     val focused by interaction.collectIsFocusedAsState()
-    val scale by animateFloatAsState(if (focused) 1.04f else 1f, label = "cardScale")
     val border = when {
         selected -> BorderStroke(3.dp, MaterialTheme.colorScheme.primary)
         focused -> BorderStroke(2.dp, MaterialTheme.colorScheme.onSurfaceVariant)
@@ -449,7 +481,7 @@ private fun OptionCard(
     }
     Surface(
         modifier = modifier
-            .graphicsLayer { scaleX = scale; scaleY = scale }
+            .focusPop(focused, amount = 0.04f, lift = 3.dp)
             .selectable(
                 selected = selected,
                 interactionSource = interaction,
@@ -504,13 +536,53 @@ private fun MiniCover(
     outlined: Boolean = false,
     content: @Composable BoxScope.() -> Unit = {},
 ) {
+    val shape = if (LocalRetro.current) PixelShape(2.dp, 1) else RoundedCornerShape(5.dp)
     Box(
         modifier
-            .clip(RoundedCornerShape(5.dp))
+            .clip(shape)
             .background(color)
-            .then(if (outlined) Modifier.border(2.dp, MaterialTheme.colorScheme.primary, RoundedCornerShape(5.dp)) else Modifier),
+            .then(if (outlined) Modifier.border(2.dp, MaterialTheme.colorScheme.primary, shape) else Modifier),
         contentAlignment = Alignment.Center,
     ) { content() }
+}
+
+/** A small games view in the current theme: its background, fonts and covers. */
+@Composable
+private fun ThemePreview(
+    backgroundStyle: BackgroundStyle,
+    backgroundPalette: BackgroundPalette,
+    animated: Boolean,
+    artworkUri: String?,
+    artBlur: Float,
+    artDim: Float,
+) {
+    Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface)) {
+        AppBackground(backgroundStyle, backgroundPalette, animated, artworkUri = artworkUri, artBlur = artBlur, artDim = artDim)
+        Column(Modifier.fillMaxSize().padding(10.dp)) {
+            Text("Sunset", style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.onSurface, maxLines = 1)
+            Row(
+                Modifier.weight(1f).fillMaxWidth().padding(vertical = 6.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                val side = MaterialTheme.colorScheme.surfaceContainerHighest
+                MiniCover(Modifier.fillMaxHeight(0.75f).aspectRatio(2f / 3f, matchHeightConstraintsFirst = true), side)
+                MiniCover(
+                    Modifier.fillMaxHeight().aspectRatio(2f / 3f, matchHeightConstraintsFirst = true),
+                    MaterialTheme.colorScheme.primaryContainer,
+                    outlined = true,
+                )
+                MiniCover(Modifier.fillMaxHeight(0.75f).aspectRatio(2f / 3f, matchHeightConstraintsFirst = true), side)
+            }
+            Text(
+                "Super Mario 64",
+                style = MaterialTheme.typography.titleSmall,
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+                modifier = Modifier.align(Alignment.CenterHorizontally),
+            )
+        }
+    }
 }
 
 @Composable
@@ -552,6 +624,54 @@ private fun TilesPreview() {
             horizontalArrangement = Arrangement.spacedBy(5.dp),
         ) {
             repeat(4) { Box(Modifier.size(10.dp).clip(CircleShape).background(MaterialTheme.colorScheme.tertiary.copy(alpha = 0.7f))) }
+        }
+    }
+}
+
+@Composable
+private fun GroupsPreview() {
+    Column(
+        Modifier.fillMaxSize().padding(horizontal = 10.dp, vertical = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(5.dp),
+    ) {
+        // The top bar: the view menu, then two pills.
+        Row(
+            Modifier.fillMaxWidth().height(12.dp),
+            horizontalArrangement = Arrangement.spacedBy(5.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Box(Modifier.width(34.dp).height(12.dp).clip(CircleShape).background(MaterialTheme.colorScheme.secondaryContainer))
+            repeat(2) {
+                Box(Modifier.width(22.dp).height(10.dp).clip(CircleShape).background(MaterialTheme.colorScheme.surfaceContainerHighest))
+            }
+        }
+        // One console per screen: its name, then a carousel with the selected game in the middle.
+        Column(Modifier.weight(1f).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Box(
+                Modifier.width(30.dp).height(4.dp).clip(CircleShape)
+                    .background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.75f)),
+            )
+            Row(
+                Modifier.weight(1f).fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(5.dp, Alignment.CenterHorizontally),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                listOf(0.84f, 0.84f, 1f, 0.84f, 0.84f).forEachIndexed { i, height ->
+                    MiniCover(
+                        Modifier.fillMaxHeight(height).aspectRatio(2f / 3f, matchHeightConstraintsFirst = true),
+                        color = if (i == 2) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerHighest,
+                    )
+                }
+            }
+        }
+        // The bottom bar: the console's pill, then the selected game's title.
+        Row(
+            Modifier.fillMaxWidth().height(12.dp),
+            horizontalArrangement = Arrangement.spacedBy(5.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Box(Modifier.width(28.dp).height(12.dp).clip(CircleShape).background(MaterialTheme.colorScheme.secondaryContainer))
+            Box(Modifier.width(46.dp).height(5.dp).clip(CircleShape).background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.75f)))
         }
     }
 }
@@ -658,6 +778,7 @@ private fun SortPreview(order: SortOrder) {
         SortOrder.ALPHABETICAL -> listOf("A", "B", "C", "D")
         SortOrder.RECENT -> listOf("M", "Z", "A", "C")
         SortOrder.ADDED -> listOf("NEW", "K", "F", "B")
+        SortOrder.PLAY_TIME -> listOf("9 h", "2 h", "A", "C")
     }
     Column(
         Modifier.fillMaxSize().padding(horizontal = 10.dp, vertical = 8.dp),
@@ -680,6 +801,7 @@ private fun SortPreview(order: SortOrder) {
                 SortOrder.RECENT -> "last played first"
                 SortOrder.ALPHABETICAL -> "A to Z"
                 SortOrder.ADDED -> "newest first"
+                SortOrder.PLAY_TIME -> "most played first"
             },
             style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
