@@ -79,6 +79,8 @@ fun Dock(
     onOpenSettings: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    // The slots come in one after the other when the dock shows.
+    val entrance = rememberEntrance()
     Box(modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), contentAlignment = Alignment.Center) {
         Surface(
             shape = RoundedCornerShape(32.dp),
@@ -91,7 +93,7 @@ fun Dock(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 dock.apps.forEachIndexed { index, game ->
-                    DockSlot(accent = accent, focused = focusedIndex == index) {
+                    DockSlot(entrance, accent = accent, focused = focusedIndex == index) {
                         Box(
                             Modifier
                                 .fillMaxSize()
@@ -109,7 +111,7 @@ fun Dock(
                     }
                 }
                 if (dock.canAdd) {
-                    DockSlot(accent = accent, focused = focusedIndex == dock.apps.size) {
+                    DockSlot(entrance, accent = accent, focused = focusedIndex == dock.apps.size) {
                         Box(
                             Modifier.fillMaxSize().clickable(onClick = onAdd),
                             contentAlignment = Alignment.Center,
@@ -129,12 +131,12 @@ fun Dock(
                         .size(width = 1.dp, height = 28.dp)
                         .background(MaterialTheme.colorScheme.outlineVariant),
                 )
-                DockSlot(accent = accent, focused = focusedIndex == dock.appsIndex) {
+                DockSlot(entrance, accent = accent, focused = focusedIndex == dock.appsIndex) {
                     Box(Modifier.fillMaxSize().clickable(onClick = onOpenApps), contentAlignment = Alignment.Center) {
                         Icon(AppsIcon, contentDescription = "Apps", tint = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 }
-                DockSlot(accent = accent, focused = focusedIndex == dock.settingsIndex) {
+                DockSlot(entrance, accent = accent, focused = focusedIndex == dock.settingsIndex) {
                     Box(Modifier.fillMaxSize().clickable(onClick = onOpenSettings), contentAlignment = Alignment.Center) {
                         Icon(
                             Icons.Default.Settings,
@@ -151,13 +153,15 @@ fun Dock(
 private val DOCK_SLOT = 52.dp
 
 @Composable
-private fun DockSlot(accent: Color, focused: Boolean, content: @Composable () -> Unit) {
+private fun DockSlot(entrance: Entrance, accent: Color, focused: Boolean, content: @Composable () -> Unit) {
     val ring by animateColorAsState(
         if (focused) accent else Color.Transparent,
         label = "dockRing",
     )
     Box(
         Modifier
+            .riseInPlace(entrance, distance = 20.dp, shrink = true)
+            .focusPop(focused, amount = 0.1f, lift = 2.dp)
             .size(DOCK_SLOT)
             .border(3.dp, ring, CircleShape)
             .padding(3.dp)

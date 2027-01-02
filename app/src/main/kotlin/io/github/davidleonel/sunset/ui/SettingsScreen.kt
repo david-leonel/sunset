@@ -32,6 +32,8 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.ListItemDefaults
+import androidx.compose.material3.LocalContentColor
+import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.foundation.text.KeyboardOptions
@@ -175,11 +177,13 @@ fun SettingsScreen(
     val retro = LocalRetro.current
     var showShapeDialog by remember { mutableStateOf(false) }
     var showPaletteDialog by remember { mutableStateOf(false) }
+    // The rows come in as a wave when the page opens.
+    val entrance = rememberEntrance()
 
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text("Settings") },
+                title = { ThemedTitle("Settings", LocalTextStyle.current, LocalContentColor.current) },
                 navigationIcon = {
                     IconButton(onClick = onBack) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
@@ -188,7 +192,7 @@ fun SettingsScreen(
             )
         },
     ) { padding ->
-        LazyColumn(Modifier.fillMaxSize(), contentPadding = padding) {
+        LazyColumn(Modifier.fillMaxSize(), contentPadding = padding) { rising(entrance) {
             item { SectionHeader("Library") }
             items(romRoots, key = { it.path }) { root ->
                 ListItem(
@@ -668,7 +672,7 @@ fun SettingsScreen(
                     modifier = Modifier.clickable(onClick = onCopyDebugInfo),
                 )
             }
-        }
+        } }
     }
 
     rootToRemove?.let { root ->

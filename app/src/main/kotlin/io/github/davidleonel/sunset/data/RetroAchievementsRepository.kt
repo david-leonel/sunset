@@ -49,13 +49,52 @@ class RetroAchievementsRepository(
     /** Starts again after the account changed. */
     fun reset() {
         blocked = null
+        summary = null
         synchronized(failedAt) { failedAt.clear() }
         synchronized(progress) { progress.clear() }
     }
 
-    /** The game was just played: read its progress again next time. */
+    /** The game was just played: read its progress (and the user's points and unlocks) again next time. */
     fun invalidate(gameId: Long) {
         synchronized(progress) { progress.remove(gameId) }
+        summary = null
+    }
+
+    /** The last [RaSummary] read, with the time it was read. */
+    @Volatile
+    private var summary: Pair<Long, RaSummary>? = null
+
+    /**
+     * The user's points and the achievements they earned in the last 30 days, for the Home view. Kept
+     * for [SUMMARY_FRESH_MS] (or until a game was played); the last one read stands in when
+     * RetroAchievements can't be reached. Null while signed out, or before anything could be read.
+     */
+    suspend fun summary(): RaSummary? {
+        if (!enabled) return null
+        val saved = summary
+        if (saved != null && System.currentTimeMillis() - saved.first < SUMMARY_FRESH_MS) return saved.second
+        if (blocked != null) return saved?.second
+        return network.withLock {
+            withContext(Dispatchers.IO) {
+                try {
+                    val client = client()
+                    val profile = client.profile()
+                    val unlocks = client.recentUnlocks(RECENT_UNLOCKS_MINUTES).take(12)
+                    RaSummary(profile.user, profile.points, profile.softcorePoints, unlocks).also {
+                        summary = System.currentTimeMillis() to it
+                    }
+                } catch (e: RaException) {
+                    DebugLog.add("RetroAchievements summary: ${e.message}")
+                    if (e.lasting) blocked = e.message
+                    saved?.second
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    DebugLog.add("RetroAchievements summary failed: $e")
+                    saved?.second
+                }
+            }
+        }
     }
 
     /** Whether [game] can have achievements at all (its console is on RetroAchievements). */
@@ -195,6 +234,10 @@ class RetroAchievementsRepository(
         /** Progress is read again after this, or after the game was played. */
         const val PROGRESS_FRESH_MS = 30L * 60 * 1000
         const val RETRY_FAILURES_AFTER = 60_000L
+        /** The user's points and latest unlocks are read again after this. */
+        const val SUMMARY_FRESH_MS = 10L * 60 * 1000
+        /** How far back the Home view's latest unlocks go: 30 days. */
+        const val RECENT_UNLOCKS_MINUTES = 30 * 24 * 60
     }
 }
 

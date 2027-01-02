@@ -178,6 +178,8 @@ private fun SearchBody(
 ) {
     val retro = LocalRetro.current
     val listState = rememberLazyListState()
+    // The rows shown when the search opens (the recently played games) come in as a wave.
+    val entrance = rememberEntrance()
     // Scroll only as far as it takes to keep the highlighted row in view.
     LaunchedEffect(selected) {
         if (selected < 0) return@LaunchedEffect
@@ -244,8 +246,10 @@ private fun SearchBody(
         )
 
         LazyColumn(state = listState, modifier = Modifier.fillMaxWidth().weight(1f, fill = false)) {
-            itemsIndexed(results, key = { _, game -> game.id }) { index, game ->
-                ResultRow(game, highlighted = index == selected, onPlay = { onPlay(game) }, onGoTo = { onGoTo(game) })
+            rising(entrance) {
+                itemsIndexed(results, key = { _, game -> game.id }) { index, game ->
+                    ResultRow(game, highlighted = index == selected, onPlay = { onPlay(game) }, onGoTo = { onGoTo(game) })
+                }
             }
         }
 

@@ -11,6 +11,7 @@ import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
@@ -32,6 +33,12 @@ val LocalRetro = staticCompositionLocalOf { false }
  * background, the swaying case in focus), to save battery. Motion in answer to the user stays.
  */
 val LocalAnimations = staticCompositionLocalOf { true }
+
+/**
+ * True while the cold-start curtain still covers the screen (see BootCurtain in SunsetRoot), so
+ * what should be seen (the Home view's entrance, its banners) waits for it.
+ */
+val LocalCurtainUp = compositionLocalOf { false }
 
 /** Whether the app looks dark: the Retro theme never does (it is butter yellow), the Modern one follows the system. */
 @Composable

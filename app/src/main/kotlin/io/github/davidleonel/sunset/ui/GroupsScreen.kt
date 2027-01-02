@@ -38,7 +38,11 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.PageSize
 import androidx.compose.foundation.pager.PagerState
-import androidx.compose.foundation.pager.VerticalPager
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.snapshots.Snapshot
+import androidx.compose.ui.layout.positionInParent
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -113,6 +117,8 @@ import io.github.davidleonel.sunset.data.GameMedia
 import io.github.davidleonel.sunset.data.Platforms
 import io.github.davidleonel.sunset.data.RaGame
 import io.github.davidleonel.sunset.data.RomRoot
+import io.github.davidleonel.sunset.data.homeLists
+import androidx.compose.ui.platform.LocalContext
 import io.github.davidleonel.sunset.data.SortOrder
 import kotlin.math.absoluteValue
 import kotlin.math.roundToInt
@@ -121,7 +127,9 @@ import kotlinx.coroutines.launch
 
 /** What the Groups menu style shows under its top bar. Chosen from the menu at the top left. */
 enum class LibraryView(val label: String) {
-    /** ROMs, plus apps moved into the games view: one row per console. */
+    /** Where Sunset starts: the games played last, trophies, play time, favorites (see HomeView). */
+    HOME("Home"),
+    /** ROMs, plus apps moved into the games view: one console at a time. */
     EMULATION("Emulation"),
     /** Games that run natively instead of in an emulator (for now, those built by Peanuts Native). */
     RECOMPS("Recomps"),
@@ -139,14 +147,15 @@ private fun Game.isRecomp(): Boolean = Platforms.byId(platformId)?.recomp == tru
 private fun List<Game>.inView(view: LibraryView): List<Game> = when (view) {
     LibraryView.EMULATION -> filter { !it.isRecomp() }
     LibraryView.RECOMPS -> filter { it.isRecomp() }
-    LibraryView.ANDROID -> emptyList()
+    LibraryView.HOME, LibraryView.ANDROID -> emptyList()
 }
 
-/** One row of the Emulation view: a console, the order its games are in, and those games (filtered and sorted). */
+/** One console of the Emulation view: its id, the order its games are in, and those games (filtered and sorted). */
 private data class GameGroup(val id: String, val title: String, val sort: SortOrder, val games: List<Game>)
 
 /**
- * One row per console, A-Z by console name, then one row for apps in the games view (if there are any).
+ * One group per console, A-Z by console name, then one for apps in the games view (if there are any): the
+ * entries of the console menu, in its order.
  * Each console uses its own sort order from [groupSorts], or [defaultSort] when it has none.
  */
 private fun groupGames(games: List<Game>, defaultSort: SortOrder, groupSorts: Map<String, SortOrder>): List<GameGroup> {
@@ -165,9 +174,9 @@ private fun groupGames(games: List<Game>, defaultSort: SortOrder, groupSorts: Ma
 
 /**
  * A console's carousel loops (past the last game comes the first again) once it has this many games.
- * With fewer, the same cover would show twice on screen at once, so those stop at both ends.
+ * A console with only a few shows some covers twice at once, at the edges.
  */
-private const val LOOP_MIN_GAMES = 7
+private const val LOOP_MIN_GAMES = 2
 
 /** Pages of a looping carousel. It starts in the middle, so it can go a very long way either way. */
 private const val LOOP_PAGES = 1_000_000
@@ -217,6 +226,10 @@ private const val BAR_VIEW = 0
 private const val BAR_SEARCH = 1
 private const val BAR_SETTINGS = 2
 
+/** The console header's buttons, in D-pad order: the console's name (its menu) and its sort order. */
+private const val HEADER_CONSOLE = 0
+private const val HEADER_SORT = 1
+
 /** Holding the confirm button this long opens the game info instead of playing. */
 private const val HOLD_MS = 450L
 
@@ -251,15 +264,16 @@ private fun LayoutCoordinates.toAnchor(): MenuAnchor {
 private class OpenMenu(val title: String, val entries: List<MenuEntry>, val anchor: MenuAnchor)
 
 /**
- * The Groups menu style. The top bar never scrolls away: the view menu (Emulation, Recomps, Android),
- * then the Favorites and collection pills, then Settings (the apps are the Android view). Under it, the Emulation and Recomps
- * views stack one carousel per console (or per recomp app, such as Peanuts Native). Each row can be
- * collapsed to its name and has its own sort order.
+ * The Groups menu style. The top bar never scrolls away: the view menu (Home, Emulation, Recomps,
+ * Android), then the Favorites and collection pills, then Settings (the apps are the Android view).
+ * Under it, the Home view (see HomeView) or, in the Emulation and Recomps views, one console (or
+ * recomp app, such as Peanuts Native) at a time: its name, which is a button that drops down the list
+ * of consoles, its sort order, and its games in a looping carousel. B with nothing open goes to the
+ * Home view.
  *
- * Gamepad: D-pad up / down moves between consoles and left / right through a console's games. Up from
- * the first console reaches the view menu button, and A opens the menu. Y opens the console's menu
- * (collapse, sort order), and A on a collapsed console opens it again. L1 / R1 step through the
- * pills, L2 / R2 jump inside the current console.
+ * Gamepad: left / right move through the console's games. Up reaches the console's name and its sort
+ * order (left / right between them, A opens their menus), and up again the top bar. Y opens the sort
+ * order. L1 / R1 step through the pills, L2 / R2 jump inside the console.
  */
 @Composable
 fun GroupsScreen(
@@ -281,9 +295,6 @@ fun GroupsScreen(
     /** Sort orders picked for single consoles, by group id. */
     groupSorts: Map<String, SortOrder>,
     onGroupSort: (String, SortOrder) -> Unit,
-    /** Ids of the consoles that are folded down to their name. */
-    collapsedGroups: Set<String>,
-    onGroupCollapsed: (String, Boolean) -> Unit,
     showHints: Boolean,
     installedEmulators: Set<String>,
     onToggleFavorite: (Game) -> Unit,
@@ -323,6 +334,9 @@ fun GroupsScreen(
     case: CaseActions? = null,
     /** The progress last read for each matched game, by game id. */
     raGames: Map<Long, RaGame> = emptyMap(),
+    /** Home view: the milestones whose banner was shown already, and where to say it was. */
+    milestonesSeen: Set<String> = emptySet(),
+    onMilestonesSeen: (Set<String>) -> Unit = {},
 ) {
     val focus = remember { FocusRequester() }
     val scope = rememberCoroutineScope()
@@ -337,6 +351,10 @@ fun GroupsScreen(
     var barItem by remember { mutableIntStateOf(BAR_VIEW) }
     // Coming up to the bar always starts at the view menu.
     LaunchedEffect(barFocus) { if (!barFocus) barItem = BAR_VIEW }
+    // True while the D-pad is on the console's header (Emulation, Recomps); [headerItem]: its name
+    // button or its sort order.
+    var headerFocus by remember { mutableStateOf(false) }
+    var headerItem by remember { mutableIntStateOf(HEADER_CONSOLE) }
 
     // Android's status bar is hidden in this menu style (see SunsetRoot): the status button at the
     // right of the bottom info bar shows the same things. [bottomFocus]: the D-pad is on that button
@@ -350,6 +368,7 @@ fun GroupsScreen(
     LaunchedEffect(view) {
         bottomFocus = false
         statusOpen = false
+        headerFocus = false
     }
 
     // The search overlay: what is typed, and the highlighted result (-1 while the field has the focus).
@@ -359,14 +378,15 @@ fun GroupsScreen(
     val searchFocus = remember { FocusRequester() }
     // A game picked with "Go to": the carousel moves to it once its view and console are showing.
     var goToGameId by remember { mutableStateOf<Long?>(null) }
-    // The pop-up menu that is open (views, a console's sort order, a console's options), if any,
+    // The pop-up menu that is open (views, consoles, a console's sort order), if any,
     // and the row the D-pad is on.
     var menu by remember { mutableStateOf<OpenMenu?>(null) }
     var menuIndex by remember { mutableIntStateOf(0) }
     // Where the controls that open menus are, so a menu opens next to its control.
     var rootOffset by remember { mutableStateOf(IntOffset.Zero) }
     var viewButtonAnchor by remember { mutableStateOf(MenuAnchor(0, 0, 0)) }
-    val headerAnchors = remember { mutableMapOf<String, MenuAnchor>() }
+    var consoleButtonAnchor by remember { mutableStateOf(MenuAnchor(0, 0, 0)) }
+    var sortChipAnchor by remember { mutableStateOf(MenuAnchor(0, 0, 0)) }
 
     val all = games.orEmpty()
     // Only the games of the view that is showing: Emulation and Recomps each have their own rows and pills.
@@ -395,16 +415,15 @@ fun GroupsScreen(
     val hasGames = groups.isNotEmpty()
     val groupsState = rememberUpdatedState(groups)
 
-    // One console per screen, one below the other. This pager decides which console has the focus,
-    // so the D-pad and a swipe always agree. A different view or pill starts on its first console.
-    val rowPager = remember(view, activeFilter) { PagerState(pageCount = { groupsState.value.size }) }
-    val rowPagerState = rememberUpdatedState(rowPager)
-    // The console the pager shows, or is on its way to.
-    val groupIndex = rowPager.targetPage.coerceIn(0, (groups.size - 1).coerceAtLeast(0))
+    // The one console showing, picked from the menu on its name, kept for each view and pill. The
+    // first console to begin with (or when the one picked has no games here any more).
+    val pickedGroups = remember { mutableStateMapOf<String, String>() }
+    val groupKey = "$view|$activeFilter"
+    val groupIndex = groups.indexOfFirst { it.id == pickedGroups[groupKey] }.coerceAtLeast(0)
     val currentGroup = groups.getOrNull(groupIndex)
 
-    // One carousel per console. They live here rather than in the rows so the D-pad can move the
-    // console in focus, and a console keeps its place while it is scrolled off-screen or collapsed.
+    // One carousel per console. They live here rather than in the console's row so the D-pad can
+    // drive the one showing, and a console keeps its place while another one shows.
     // A different pill starts every console on its first game again.
     // Remembered once and reading everything through State, so the rows and the key handler always get
     // the same, current carousel. (A reference to a local function would compare equal across
@@ -420,10 +439,13 @@ fun GroupsScreen(
         }
         lookup
     }
-    // The selected game: the one in the middle of the console in focus. None while that console is collapsed.
-    val current = currentGroup
-        ?.takeIf { it.id !in collapsedGroups }
-        ?.let { it.games.atPage(pagerFor(it.id).currentPage) }
+    // The Home view: what it shows, and where the D-pad is on it. Apps started from Sunset count as played.
+    val onHome = view == LibraryView.HOME
+    val home = remember { HomeState() }
+    val homeContent = remember(all, apps, collections) { HomeContent(homeLists(all, apps, collections, System.currentTimeMillis())) }
+
+    // The selected game: the one in the middle of the console showing, or the one at the top of the Home view.
+    val current = if (onHome) home.hero(homeContent) else currentGroup?.let { it.games.atPage(pagerFor(it.id).currentPage) }
 
     // L1 / R1 can change the pill while it is off-screen, so bring it into view.
     LaunchedEffect(activeFilter, pillIds) {
@@ -490,17 +512,16 @@ fun GroupsScreen(
     }
 
     // "Go to" a search result: once its view's consoles are showing, move to its console and to it.
-    LaunchedEffect(goToGameId, groups, rowPager) {
+    LaunchedEffect(goToGameId, groups) {
         val id = goToGameId ?: return@LaunchedEffect
         val index = groups.indexOfFirst { group -> group.games.any { it.id == id } }
         // The view it is in may still be switching over; this runs again when its consoles arrive.
         if (index < 0) return@LaunchedEffect
         val group = groups[index]
-        if (group.id in collapsedGroups) onGroupCollapsed(group.id, false)
-        // A new view's pager is laid out first.
+        pickedGroups[groupKey] = group.id
+        // The console's carousel is laid out first.
         withFrameNanos { }
         withFrameNanos { }
-        rowPager.scrollToPage(index)
         val pager = pagerFor(group.id)
         val gameIndex = group.games.indexOfFirst { it.id == id }.coerceAtLeast(0)
         pager.scrollToPage(pageOfIndex(pager.currentPage, group.games.size, gameIndex))
@@ -515,8 +536,9 @@ fun GroupsScreen(
     LaunchedEffect(current?.id, details, retro) {
         detailsResult = null
         val game = current ?: return@LaunchedEffect
-        // The facts are the Retro theme's; Modern only shows details in the game info.
-        val actions = details?.takeIf { retro } ?: return@LaunchedEffect
+        // The facts are the Retro theme's; Modern only shows details in the game info, and at the
+        // top of the Home view.
+        val actions = details?.takeIf { retro || onHome } ?: return@LaunchedEffect
         delay(DETAILS_DELAY_MS)
         val result = actions.details(game)
         detailsResult = result
@@ -535,7 +557,8 @@ fun GroupsScreen(
     // The game info overlay, opened by holding a game: which game, which tab (About, Achievements)
     // and how far that tab is scrolled.
     var infoGameId by remember { mutableStateOf<Long?>(null) }
-    val infoGame = infoGameId?.let { id -> all.firstOrNull { it.id == id } }
+    // The Home view also lists apps started from the Apps page.
+    val infoGame = infoGameId?.let { id -> all.firstOrNull { it.id == id } ?: apps.firstOrNull { it.id == id } }
     var infoTab by remember(infoGameId) { mutableIntStateOf(INFO_ABOUT) }
     val infoScroll = remember(infoGameId, infoTab) { ScrollState(0) }
     val infoTabs = infoGame != null && achievements?.supports(infoGame) == true
@@ -586,11 +609,20 @@ fun GroupsScreen(
         if (focusedArt != null) onFocusedArtwork(focusedArt)
     }
 
+    // B with nothing open goes to the Home view, like a console's home menu. Declared first, so every
+    // other use of B below comes before it.
+    BackHandler(enabled = !onHome) {
+        barFocus = false
+        bottomFocus = false
+        onViewChange(LibraryView.HOME)
+    }
     // B / back: close a menu first, then step from the menu button back down to the games (or apps).
-    BackHandler(enabled = barFocus && (hasGames || showingApps)) {
+    BackHandler(enabled = barFocus && (hasGames || showingApps || onHome)) {
         barFocus = false
         if (showingApps && !appsFocused) scope.launch { focusFirstApp() }
     }
+    // From the console's header back down to its games.
+    BackHandler(enabled = headerFocus) { headerFocus = false }
     BackHandler(enabled = menu != null) { menu = null }
     BackHandler(enabled = infoGame != null) { infoGameId = null }
     // Declared after the game info's, so it comes first: B closes the manual before the game info.
@@ -613,6 +645,7 @@ fun GroupsScreen(
         statusOpen = false
         bottomFocus = false
         barFocus = false
+        headerFocus = false
         editing = null
     }
 
@@ -626,21 +659,17 @@ fun GroupsScreen(
         }
     }
 
-    // Read through State, so the reference handed to the rows never holds an old pager or list.
-    fun focusGroup(group: GameGroup) {
+    // A tap on the carousel puts the D-pad back on it.
+    fun focusCarousel() {
         barFocus = false
         bottomFocus = false
-        val pager = rowPagerState.value
-        val index = groupsState.value.indexOfFirst { it.id == group.id }
-        if (index >= 0 && index != pager.targetPage) scope.launch { pager.animateScrollToPage(index) }
+        headerFocus = false
     }
 
-    // Up / down: the console above or below, counting from where the pager is heading so quick
-    // presses add up.
-    fun moveRow(delta: Int) {
-        val pager = rowPagerState.value
-        val target = (pager.targetPage + delta).coerceIn(0, (groupsState.value.size - 1).coerceAtLeast(0))
-        scope.launch { pager.animateScrollToPage(target) }
+    // Shows [group] in place of the console showing (from the menu on the console's name).
+    fun pickGroup(group: GameGroup) {
+        pickedGroups[groupKey] = group.id
+        headerFocus = false
     }
 
     // Left / right: slide the console's carousel one game, counting from where it is heading so
@@ -649,6 +678,32 @@ fun GroupsScreen(
         val pager = pagerFor(group.id)
         val target = (pager.targetPage + delta).coerceIn(0, (carouselPages(group.games.size) - 1).coerceAtLeast(0))
         scope.launch { pager.animateScrollToPage(target) }
+    }
+
+    // Games with the launch animation; apps from the Apps page (the Home view lists those it started) straight away.
+    fun play(game: Game) = if (game.inGames) onLaunch(game) else onLaunchApp(game)
+
+    // The Home view's callbacks, made once: new ones on every recomposition of this screen would
+    // recompose every cover of the Home view on every move.
+    val latestLaunch = rememberUpdatedState(onLaunch)
+    val latestLaunchApp = rememberUpdatedState(onLaunchApp)
+    val latestOpenSettings = rememberUpdatedState(onOpenSettings)
+    val homePlay = remember { { game: Game -> if (game.inGames) latestLaunch.value(game) else latestLaunchApp.value(game) } }
+    val homeHold = remember { { game: Game -> infoGameId = game.id } }
+    val homeOpenSettings = remember { { latestOpenSettings.value() } }
+
+    // The confirm button went down on [game]: let go quickly and it plays (see the KeyUp in the key
+    // handler), hold it and its game info opens. Both have sounds of their own.
+    fun startHold(game: Game) {
+        Feedback.silent()
+        hold.reset()
+        hold.game = game
+        hold.job = scope.launch {
+            delay(HOLD_MS)
+            hold.fired = true
+            Feedback.play(Cue.OPEN)
+            infoGameId = game.id
+        }
     }
 
     fun showMenu(title: String, entries: List<MenuEntry>, anchor: MenuAnchor, highlighted: Int) {
@@ -717,13 +772,13 @@ fun GroupsScreen(
         SortOrder.entries.indexOf(group.sort),
     )
 
-    // Y: everything the console's header offers, for the gamepad. [collapsed] is passed in by the
-    // caller, who has just read it, so the menu never acts on an old value.
-    fun openConsoleMenu(group: GameGroup, collapsed: Boolean) {
-        val entries = listOf(MenuEntry(if (collapsed) "Expand" else "Collapse", false) { onGroupCollapsed(group.id, !collapsed) }) +
-            SortOrder.entries.map { order -> MenuEntry("Sort: ${order.label}", order == group.sort) { setSort(group, order) } }
-        showMenu(group.title, entries, headerAnchors[group.id] ?: viewButtonAnchor, 0)
-    }
+    // The menu on the console's name: every console of the view (every recomp app under Recomps).
+    fun openConsolesMenu() = showMenu(
+        if (view == LibraryView.RECOMPS) "Recomps" else "Consoles",
+        groups.map { group -> MenuEntry(group.title, group.id == currentGroup?.id) { pickGroup(group) } },
+        consoleButtonAnchor,
+        groupIndex,
+    )
 
     fun cycleFilter(step: Int) {
         if (!showPills) return
@@ -765,7 +820,7 @@ fun GroupsScreen(
                     val game = hold.game
                     val fired = hold.fired
                     hold.reset()
-                    if (!fired && game != null) onLaunch(game)
+                    if (!fired && game != null) play(game)
                     return@onPreviewKeyEvent true
                 }
                 if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
@@ -891,8 +946,15 @@ fun GroupsScreen(
                             when {
                                 // Back onto the app that had the focus, or the first one.
                                 showingApps -> { if (!appsFocused) scope.launch { focusFirstApp() }; true }
+                                onHome -> true
+                                // Down onto the console's name, the next thing below.
+                                hasGames -> {
+                                    headerFocus = true
+                                    headerItem = HEADER_CONSOLE
+                                    true
+                                }
                                 // Without games, let Compose move focus on to whatever button the page shows.
-                                else -> hasGames
+                                else -> false
                             }
                         }
                         // X / Y would open the menu of the app that still holds the focus underneath.
@@ -913,6 +975,44 @@ fun GroupsScreen(
                         // Nothing beside or below it; X / Y would act on what is underneath.
                         Key.DirectionDown, Key.DirectionLeft, Key.DirectionRight, Key.ButtonX, Key.ButtonY,
                         Key.ButtonL2, Key.ButtonR2 -> { Feedback.silent(); true }
+                        else -> false
+                    }
+                }
+
+                // The Home view: up / down between its sections (past the first one to the top bar, past
+                // the last one to the status button), left / right along one. A plays the game in
+                // focus (hold it for the game info), X edits it, Y shuffles "Pick for you".
+                if (onHome) {
+                    return@onPreviewKeyEvent when (event.key) {
+                        Key.DirectionUp -> {
+                            if (home.moveSection(-1, homeContent)) Feedback.play(Cue.PAGE) else barFocus = true
+                            true
+                        }
+                        Key.DirectionDown -> {
+                            if (home.moveSection(1, homeContent)) Feedback.play(Cue.PAGE) else bottomFocus = true
+                            true
+                        }
+                        Key.DirectionLeft -> { if (!home.move(-1, homeContent)) Feedback.play(Cue.BUMP); true }
+                        Key.DirectionRight -> { if (!home.move(1, homeContent)) Feedback.play(Cue.BUMP); true }
+                        Key.ButtonX -> {
+                            home.focusedGame(homeContent)?.let { Feedback.play(Cue.OPEN); editing = it } ?: Feedback.silent()
+                            true
+                        }
+                        Key.ButtonY -> {
+                            val shuffled = home.focusedCard(homeContent) == HomeCard.PICK && home.shuffle(homeContent)
+                            if (!shuffled) Feedback.silent()
+                            true
+                        }
+                        Key.ButtonL2, Key.ButtonR2 -> { Feedback.silent(); true }
+                        confirm, Key.DirectionCenter, Key.Enter, Key.NumPadEnter -> {
+                            val game = home.focusedGame(homeContent)
+                            when {
+                                game != null -> startHold(game)
+                                home.focusedCard(homeContent) == HomeCard.TROPHIES && achievements == null -> onOpenSettings()
+                                else -> Feedback.silent()
+                            }
+                            true
+                        }
                         else -> false
                     }
                 }
@@ -957,43 +1057,54 @@ fun GroupsScreen(
                 }
 
                 val group = currentGroup ?: return@onPreviewKeyEvent false
-                val collapsed = group.id in collapsedGroups
-                // Sounds: moving along a console is the default blip; another console has its own; a
-                // collapsed console doesn't move at all.
-                when (event.key) {
-                    Key.DirectionLeft -> { if (collapsed) Feedback.silent() else move(group, -1); true }
-                    Key.DirectionRight -> { if (collapsed) Feedback.silent() else move(group, 1); true }
-                    Key.DirectionUp -> {
-                        if (groupIndex == 0) barFocus = true else { Feedback.play(Cue.PAGE); moveRow(-1) }
-                        true
-                    }
-                    // Down from the last console goes to the status button.
-                    Key.DirectionDown -> {
-                        if (groupIndex >= groups.lastIndex) bottomFocus = true else { Feedback.play(Cue.PAGE); moveRow(1) }
-                        true
-                    }
-                    Key.ButtonL2 -> { if (collapsed) Feedback.silent() else jump(-1); true }
-                    Key.ButtonR2 -> { if (collapsed) Feedback.silent() else jump(1); true }
-                    Key.ButtonX -> { current?.let { Feedback.play(Cue.OPEN); editing = it } ?: Feedback.silent(); true }
-                    Key.ButtonY -> { Feedback.play(Cue.OPEN); openConsoleMenu(group, collapsed); true }
-                    confirm, Key.DirectionCenter, Key.Enter, Key.NumPadEnter -> {
-                        // A on a collapsed console opens it. On a game it waits: let go quickly and the
-                        // game starts (see the KeyUp above), hold it and the game info opens. The launch
-                        // and the game info have sounds of their own.
-                        val game = current
-                        if (collapsed || game == null) {
-                            if (collapsed) onGroupCollapsed(group.id, false)
-                        } else {
-                            Feedback.silent()
-                            hold.reset()
-                            hold.game = game
-                            hold.job = scope.launch {
-                                delay(HOLD_MS)
-                                hold.fired = true
-                                Feedback.play(Cue.OPEN)
-                                infoGameId = game.id
-                            }
+
+                // The console's header: its name (A drops down the list of consoles) and its sort
+                // order; left / right between them, up to the top bar, down back to the games.
+                if (headerFocus) {
+                    return@onPreviewKeyEvent when (event.key) {
+                        Key.DirectionLeft -> {
+                            if (headerItem == HEADER_CONSOLE) Feedback.play(Cue.BUMP) else headerItem = HEADER_CONSOLE
+                            true
                         }
+                        Key.DirectionRight -> {
+                            if (headerItem == HEADER_SORT) Feedback.play(Cue.BUMP) else headerItem = HEADER_SORT
+                            true
+                        }
+                        Key.DirectionUp -> {
+                            headerFocus = false
+                            barFocus = true
+                            true
+                        }
+                        Key.DirectionDown -> { headerFocus = false; true }
+                        confirm, Key.DirectionCenter, Key.Enter, Key.NumPadEnter -> {
+                            Feedback.play(Cue.OPEN)
+                            if (headerItem == HEADER_CONSOLE) openConsolesMenu() else openSortMenu(group, sortChipAnchor)
+                            true
+                        }
+                        Key.ButtonX, Key.ButtonY, Key.ButtonL2, Key.ButtonR2 -> { Feedback.silent(); true }
+                        else -> false
+                    }
+                }
+
+                // The games: left / right along the carousel, up to the header, down to the status button.
+                when (event.key) {
+                    Key.DirectionLeft -> { move(group, -1); true }
+                    Key.DirectionRight -> { move(group, 1); true }
+                    Key.DirectionUp -> {
+                        headerFocus = true
+                        headerItem = HEADER_CONSOLE
+                        true
+                    }
+                    Key.DirectionDown -> { bottomFocus = true; true }
+                    Key.ButtonL2 -> { jump(-1); true }
+                    Key.ButtonR2 -> { jump(1); true }
+                    Key.ButtonX -> { current?.let { Feedback.play(Cue.OPEN); editing = it } ?: Feedback.silent(); true }
+                    Key.ButtonY -> { Feedback.play(Cue.OPEN); openSortMenu(group, sortChipAnchor); true }
+                    confirm, Key.DirectionCenter, Key.Enter, Key.NumPadEnter -> {
+                        // On a game A waits: let go quickly and the game starts (see the KeyUp above),
+                        // hold it and the game info opens. The launch and the game info have sounds of
+                        // their own.
+                        current?.let(::startHold) ?: Feedback.silent()
                         true
                     }
                     else -> false
@@ -1098,6 +1209,32 @@ fun GroupsScreen(
 
             Box(Modifier.weight(1f).fillMaxWidth()) {
                 when {
+                    onHome && games == null -> Unit
+                    // Nothing in the library yet: the same first steps as the Emulation view.
+                    onHome && all.isEmpty() -> EmptyState(
+                        hasAccess = hasAccess,
+                        romRoots = romRoots,
+                        onRequestAccess = onRequestAccess,
+                        onPickFolder = onPickFolder,
+                        onOpenSettings = onOpenSettings,
+                    )
+                    onHome -> HomeView(
+                        content = homeContent,
+                        state = home,
+                        active = !barFocus && !bottomFocus,
+                        hero = current,
+                        detailsResult = detailsResult,
+                        raGames = raGames,
+                        achievements = achievements,
+                        milestonesSeen = milestonesSeen,
+                        onMilestonesSeen = onMilestonesSeen,
+                        square = squareArt,
+                        accent = accent,
+                        onPlay = homePlay,
+                        onHold = homeHold,
+                        onOpenSettings = homeOpenSettings,
+                        modifier = Modifier.fillMaxSize(),
+                    )
                     // The same apps, grid and menu as the Apps page, under a title like the consoles' names.
                     view == LibraryView.ANDROID -> Column(Modifier.fillMaxSize()) {
                         Box(
@@ -1146,41 +1283,66 @@ fun GroupsScreen(
                         button = "Look for games again",
                         onClick = onRescan,
                     )
-                    else -> GroupList(
-                            groups = groups,
-                            rowPager = rowPager,
-                            focusedIndex = groupIndex,
-                            pagerFor = pagerFor,
-                            collapsedGroups = collapsedGroups,
-                            active = !barFocus && !bottomFocus,
+                    else -> currentGroup?.let { group ->
+                        val menuOpen = menu != null || searchOpen
+                        GroupList(
+                            group = group,
+                            // Each console gets its own carousel (and its games rise in when it shows).
+                            pager = pagerFor(group.id),
+                            view = view,
+                            active = !barFocus && !bottomFocus && !headerFocus,
+                            consoleFocused = headerFocus && headerItem == HEADER_CONSOLE && !menuOpen,
+                            sortFocused = headerFocus && headerItem == HEADER_SORT && !menuOpen,
                             showTitles = showTitles,
                             square = squareArt,
                             accent = accent,
-                            onFocus = ::focusGroup,
-                            onSetCollapsed = { group, collapsed -> onGroupCollapsed(group.id, collapsed) },
-                            onSortClick = ::openSortMenu,
-                            onHeaderPlaced = { id, anchor -> headerAnchors[id] = anchor },
+                            onTouched = ::focusCarousel,
+                            onConsoleClick = {
+                                Feedback.play(Cue.OPEN)
+                                if (menu != null) menu = null else openConsolesMenu()
+                            },
+                            onSortClick = { Feedback.play(Cue.OPEN); openSortMenu(group, sortChipAnchor) },
+                            onConsolePlaced = { consoleButtonAnchor = it },
+                            onSortPlaced = { sortChipAnchor = it },
                             onLaunch = onLaunch,
                             onHold = { infoGameId = it.id },
                             modifier = Modifier.fillMaxSize(),
                         )
+                    }
                 }
             }
 
             // The bottom info bar, fixed like the top one: the console in focus and its selected game
             // (in the Android view, the app in focus), and the status button at the right.
+            // On the Home view it greets, with the day and the time (the status bar is hidden in this style).
             val shownGroup = currentGroup
             val android = view == LibraryView.ANDROID
+            val clock = if (onHome) {
+                val context = LocalContext.current
+                val minute = rememberMinuteClock()
+                remember(minute) { homeClockLine(context, minute) }
+            } else {
+                null
+            }
             BottomInfoBar(
-                console = if (android) "Android" else shownGroup?.title,
+                console = when {
+                    android -> "Android"
+                    onHome -> "Home"
+                    else -> shownGroup?.title
+                },
                 title = when {
                     android -> sortedApps.getOrNull(appFocusIndex)?.title
+                    onHome -> clock
                     shownGroup == null -> null
-                    else -> current?.title ?: "${shownGroup.games.size} games hidden"
+                    else -> current?.title
                 },
-                detailsResult = detailsResult.takeIf { !android && shownGroup != null },
-                achievement = if (android || achievements == null) null else current?.let { raGames[it.id] },
-                consoleId = if (android) "android" else shownGroup?.id,
+                detailsResult = detailsResult.takeIf { !android && !onHome && shownGroup != null },
+                achievement = if (android || onHome || achievements == null) null else current?.let { raGames[it.id] },
+                consoleId = when {
+                    android -> "android"
+                    onHome -> "home"
+                    else -> shownGroup?.id
+                },
                 status = {
                     StatusButton(
                         status = systemStatus,
@@ -1333,13 +1495,17 @@ fun GroupsScreen(
  * inside the screen sideways.
  */
 private fun Modifier.anchoredTo(anchor: MenuAnchor): Modifier = layout { measurable, constraints ->
-    val menu = measurable.measure(constraints.copy(minWidth = 0, minHeight = 0))
     val gap = 6.dp.roundToPx()
+    val margin = 12.dp.roundToPx()
+    // Below the control when there is room for a good part of the menu, else above it. A long menu
+    // (every console) gets the room there is and scrolls.
+    val roomBelow = (constraints.maxHeight - anchor.bottom - gap - margin).coerceAtLeast(0)
+    val roomAbove = (anchor.top - gap - margin).coerceAtLeast(0)
+    val below = roomBelow >= 240.dp.roundToPx() || roomBelow >= roomAbove
+    val menu = measurable.measure(constraints.copy(minWidth = 0, minHeight = 0, maxHeight = if (below) roomBelow else roomAbove))
     layout(constraints.maxWidth, constraints.maxHeight) {
         val x = anchor.x.coerceIn(0, (constraints.maxWidth - menu.width).coerceAtLeast(0))
-        val below = anchor.bottom + gap
-        val y = if (below + menu.height <= constraints.maxHeight) below
-        else (anchor.top - gap - menu.height).coerceAtLeast(0)
+        val y = if (below) anchor.bottom + gap else (anchor.top - gap - menu.height).coerceAtLeast(0)
         menu.place(x, y)
     }
 }
@@ -1511,6 +1677,38 @@ private fun ViewMenuButton(
     }
 }
 
+/**
+ * A long menu's scrolling, and a modifier for each row ([index]) that records where it is, so the
+ * row the D-pad is on ([highlighted]) is always scrolled into view.
+ */
+@Composable
+private fun rememberMenuScroll(highlighted: Int): Pair<ScrollState, (Int) -> Modifier> {
+    val scroll = rememberScrollState()
+    val rows = remember { HashMap<Int, IntRange>() }
+    LaunchedEffect(highlighted) {
+        // The rows are placed first.
+        withFrameNanos { }
+        val row = rows[highlighted] ?: return@LaunchedEffect
+        val viewport = scroll.viewportSize
+        if (viewport <= 0) return@LaunchedEffect
+        val target = when {
+            row.first < scroll.value -> row.first
+            row.last > scroll.value + viewport -> row.last - viewport
+            else -> return@LaunchedEffect
+        }
+        scroll.animateScrollTo(target)
+    }
+    val rowModifier: (Int) -> Modifier = remember {
+        { index ->
+            Modifier.onGloballyPositioned { coordinates ->
+                val top = coordinates.positionInParent().y.roundToInt()
+                rows[index] = top..(top + coordinates.size.height)
+            }
+        }
+    }
+    return scroll to rowModifier
+}
+
 /** A small menu drawn inside the screen. [highlighted] is the row the D-pad is on; checked rows get a tick. */
 @Composable
 private fun PopupMenu(
@@ -1526,18 +1724,20 @@ private fun PopupMenu(
         RetroMenuWindow(title, onClose, entries, highlighted, onPick, modifier)
         return
     }
+    val (scroll, row) = rememberMenuScroll(highlighted)
     Surface(
-        modifier = modifier,
+        // It floats down from its control.
+        modifier = modifier.floatDown(),
         shape = MaterialTheme.shapes.large,
         color = MaterialTheme.colorScheme.surfaceContainer,
         tonalElevation = 3.dp,
         shadowElevation = 8.dp,
     ) {
-        // As wide as the longest row, so every row's highlight has the same width.
-        Column(Modifier.widthIn(min = 220.dp).width(IntrinsicSize.Max).padding(vertical = 8.dp)) {
+        // As wide as the longest row, so every row's highlight has the same width. A long menu scrolls.
+        Column(Modifier.widthIn(min = 220.dp).width(IntrinsicSize.Max).verticalScroll(scroll).padding(vertical = 8.dp)) {
             entries.forEachIndexed { index, entry ->
                 Row(
-                    Modifier
+                    row(index)
                         .fillMaxWidth()
                         .padding(horizontal = 8.dp)
                         .clip(RoundedCornerShape(12.dp))
@@ -1573,8 +1773,11 @@ private fun RetroMenuWindow(
     modifier: Modifier = Modifier,
 ) {
     val blink = rememberBlink()
+    val (scroll, row) = rememberMenuScroll(highlighted)
     Column(
         modifier
+            // It floats down from its control, in a few steps.
+            .floatDown()
             .widthIn(min = 300.dp)
             .width(IntrinsicSize.Max)
             .pixelPanel(fill = RetroTheme.Paper, outline = RetroTheme.Khaki, unit = 3.dp),
@@ -1607,11 +1810,12 @@ private fun RetroMenuWindow(
         }
         // The line under the title bar.
         Box(Modifier.fillMaxWidth().height(3.dp).background(Color(0xFF1E8C77)))
-        Column(Modifier.padding(6.dp)) {
+        // A long menu (every console) scrolls under its title bar.
+        Column(Modifier.weight(1f, fill = false).verticalScroll(scroll).padding(6.dp)) {
             entries.forEachIndexed { index, entry ->
                 val on = index == highlighted
                 Row(
-                    Modifier
+                    row(index)
                         .fillMaxWidth()
                         .background(if (on) RetroTheme.Marigold else Color.Transparent)
                         .clickable { onPick(entry) }
@@ -1668,38 +1872,33 @@ private fun ComingLater(title: String, body: String, button: String? = null, onC
 }
 
 /**
- * The consoles one per screen, one below the other: each page has the console's header (name, sort
- * order) and its games in a carousel as large as the page allows. Up / down or a swipe moves a whole
- * page, so only one console shows at a time.
+ * The console showing: its header (its name, a button that drops down the list of consoles, and its
+ * sort order) over its games in a carousel as large as the page allows. A new console's games rise
+ * into place from the middle out, and its name types out (Retro).
  */
 @Composable
 private fun GroupList(
-    groups: List<GameGroup>,
-    /** One page per console; it decides which console is showing. */
-    rowPager: PagerState,
-    /** The console that has the focus (the one the pager shows or is heading to). */
-    focusedIndex: Int,
-    pagerFor: (String) -> PagerState,
-    collapsedGroups: Set<String>,
-    /** False while the D-pad is on the menu button: then no console looks focused. */
+    group: GameGroup,
+    pager: PagerState,
+    view: LibraryView,
+    /** The D-pad is on the games (not on a bar or the header). */
     active: Boolean,
+    consoleFocused: Boolean,
+    sortFocused: Boolean,
     showTitles: Boolean,
     square: Boolean,
     accent: Color,
-    onFocus: (GameGroup) -> Unit,
-    /** Collapses (true) or expands (false) a console. The header says which, from what it shows. */
-    onSetCollapsed: (GameGroup, Boolean) -> Unit,
-    onSortClick: (GameGroup, MenuAnchor) -> Unit,
-    /** Reports where each console's header is, so its menu can open there. */
-    onHeaderPlaced: (String, MenuAnchor) -> Unit,
+    onTouched: () -> Unit,
+    onConsoleClick: () -> Unit,
+    onSortClick: () -> Unit,
+    /** Report where the name button and the sort order are, so their menus open under them. */
+    onConsolePlaced: (MenuAnchor) -> Unit,
+    onSortPlaced: (MenuAnchor) -> Unit,
     onLaunch: (Game) -> Unit,
     /** Holding a game (a long press) opens its info. */
     onHold: (Game) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    // Read through a State so the pager always sees the current list.
-    val groupsNow = rememberUpdatedState(groups)
-
     // Everything is measured here: maxWidth / maxHeight can't be read inside the nested lambdas below.
     BoxWithConstraints(modifier) {
         val margin = 16.dp
@@ -1712,51 +1911,36 @@ private fun GroupList(
         val coverWidth = if (square) coverHeight else coverHeight * (2f / 3f)
         // The selected game is in the middle of the screen, as in the carousel menu style.
         val sidePadding = ((maxWidth - coverWidth) / 2).coerceAtLeast(0.dp)
-
-        VerticalPager(
-            state = rowPager,
-            modifier = Modifier.fillMaxSize(),
-            beyondViewportPageCount = 1,
-            key = { groupsNow.value.getOrNull(it)?.id ?: it.toString() },
-        ) { index ->
-            val group = groupsNow.value.getOrNull(index) ?: return@VerticalPager
-            val focused = active && index == focusedIndex
-            val collapsed = group.id in collapsedGroups
-            Column(Modifier.fillMaxSize()) {
-                GroupHeader(
-                    group = group,
-                    collapsed = collapsed,
-                    focused = focused,
-                    accent = accent,
-                    onToggle = { onSetCollapsed(group, !collapsed) },
-                    onSortClick = { anchor -> onSortClick(group, anchor) },
-                    onPlaced = { anchor -> onHeaderPlaced(group.id, anchor) },
-                    // The chevron lines up with the first cover.
-                    modifier = Modifier.fillMaxWidth().height(headerHeight).padding(start = margin - 4.dp, end = margin),
-                )
-                Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.CenterStart) {
-                    if (collapsed) {
-                        // Its page stays, so up / down still steps through every console.
-                        Text(
-                            "${group.games.size} games hidden. Tap the name, or press A, to show them.",
-                            style = MaterialTheme.typography.bodyLarge,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(horizontal = margin),
-                        )
-                    } else {
-                        GroupRow(
-                            games = group.games,
-                            pager = pagerFor(group.id),
-                            focused = focused,
-                            coverWidth = coverWidth,
-                            coverHeight = coverHeight,
-                            sidePadding = sidePadding,
-                            showTitles = showTitles,
-                            onFocus = { onFocus(group) },
-                            onLaunch = onLaunch,
-                            onHold = onHold,
-                        )
-                    }
+        Column(Modifier.fillMaxSize()) {
+            GroupHeader(
+                group = group,
+                lit = active || consoleFocused || sortFocused,
+                consoleFocused = consoleFocused,
+                sortFocused = sortFocused,
+                accent = accent,
+                onConsoleClick = onConsoleClick,
+                onSortClick = onSortClick,
+                onConsolePlaced = onConsolePlaced,
+                onSortPlaced = onSortPlaced,
+                // The arrow lines up with the first cover.
+                modifier = Modifier.fillMaxWidth().height(headerHeight).padding(start = margin - 4.dp, end = margin),
+            )
+            Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.CenterStart) {
+                // A composition of its own for every console (and view), so its games rise in afresh.
+                key(view, group.id) {
+                    GroupRow(
+                        games = group.games,
+                        pager = pager,
+                        focused = active,
+                        coverWidth = coverWidth,
+                        coverHeight = coverHeight,
+                        sidePadding = sidePadding,
+                        showTitles = showTitles,
+                        entrance = rememberEntrance(),
+                        onFocus = onTouched,
+                        onLaunch = onLaunch,
+                        onHold = onHold,
+                    )
                 }
             }
         }
@@ -1764,100 +1948,70 @@ private fun GroupList(
 }
 
 /**
- * A console's name with a chevron (tap to collapse or expand), the number of games while it is
- * collapsed, and its sort order while it is open.
+ * The console's name, a button (with the arrow it has always had) that drops down the list of the
+ * view's consoles, then its sort order. While the D-pad is on one of them it shows: the name as a
+ * marigold tag with the moving brackets (Retro) or outlined (Modern), the sort order as a focused
+ * button. [lit]: the console has the D-pad somewhere, so its name shows in full colour.
  */
 @Composable
 private fun GroupHeader(
     group: GameGroup,
-    collapsed: Boolean,
-    focused: Boolean,
+    lit: Boolean,
+    consoleFocused: Boolean,
+    sortFocused: Boolean,
     accent: Color,
-    onToggle: () -> Unit,
-    onSortClick: (MenuAnchor) -> Unit,
-    onPlaced: (MenuAnchor) -> Unit,
+    onConsoleClick: () -> Unit,
+    onSortClick: () -> Unit,
+    onConsolePlaced: (MenuAnchor) -> Unit,
+    onSortPlaced: (MenuAnchor) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    // A collapsed console has no carousel to show the focus, so its header shows it instead.
-    val highlighted = focused && collapsed
-    val textColor = if (focused) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant
     if (LocalRetro.current) {
-        Row(
-            modifier.clickable(interactionSource = null, indication = null, onClick = onToggle),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            // The name in arcade capitals; a collapsed console in focus gets a marigold tag and the
-            // moving brackets instead, since it has no cover to show the focus.
+        Row(modifier, verticalAlignment = Alignment.CenterVertically) {
             val nameColor = when {
-                highlighted -> RetroTheme.Ink
-                focused -> RetroTheme.Deep
+                consoleFocused -> RetroTheme.Ink
+                lit -> RetroTheme.Deep
                 else -> RetroTheme.DeepSoft
             }
             Row(
                 Modifier
-                    .onGloballyPositioned { onPlaced(it.toAnchor()) }
-                    .focusBrackets({ highlighted })
+                    .onGloballyPositioned { onConsolePlaced(it.toAnchor()) }
+                    .focusBrackets({ consoleFocused })
+                    .clickable(interactionSource = null, indication = null, onClick = onConsoleClick)
                     .then(
-                        if (highlighted) Modifier.pixelPanel(fill = RetroTheme.Marigold, outline = Color(0xFFD98B14), unit = 2.dp)
+                        if (consoleFocused) Modifier.pixelPanel(fill = RetroTheme.Marigold, outline = Color(0xFFD98B14), unit = 2.dp)
                         else Modifier.padding(2.dp),
                     )
                     .padding(horizontal = 8.dp, vertical = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                PixelIcon(
-                    if (collapsed) PixelIcons.ArrowRight else PixelIcons.ArrowDown,
-                    if (highlighted) RetroTheme.Ink else RetroTheme.Tomato,
-                    Modifier.size(width = 14.dp, height = 14.dp),
-                )
+                PixelIcon(PixelIcons.ArrowDown, if (consoleFocused) RetroTheme.Ink else RetroTheme.Tomato, Modifier.size(width = 14.dp, height = 14.dp))
                 ConsoleIcon(group.id, nameColor, Modifier.padding(start = 12.dp), cell = 3.dp)
-                Text(
-                    group.title.uppercase(),
-                    style = groupTitleStyle(),
-                    color = nameColor,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.padding(start = 12.dp),
-                )
-                if (collapsed) {
-                    Text(
-                        "x${group.games.size}",
-                        style = RetroTheme.label(12),
-                        color = if (highlighted) RetroTheme.Ink else RetroTheme.DeepSoft,
-                        modifier = Modifier.padding(start = 12.dp),
-                    )
-                }
+                ThemedTitle(group.title.uppercase(), groupTitleStyle(), nameColor, Modifier.padding(start = 12.dp))
             }
-            if (!collapsed) {
-                var anchor by remember { mutableStateOf(MenuAnchor(0, 0, 0)) }
-                SortChip(
-                    order = group.sort,
-                    onClick = { onSortClick(anchor) },
-                    modifier = Modifier.padding(start = 12.dp).onGloballyPositioned { anchor = it.toAnchor() },
-                )
-            }
+            SortChip(
+                order = group.sort,
+                focused = sortFocused,
+                accent = accent,
+                onClick = onSortClick,
+                modifier = Modifier.padding(start = 12.dp).onGloballyPositioned { onSortPlaced(it.toAnchor()) },
+            )
         }
         return
     }
-    // The whole line collapses or expands, not only the name, so it is easy to hit. The sort chip
-    // takes its own taps.
-    Row(
-        modifier.clip(RoundedCornerShape(12.dp)).clickable(onClick = onToggle),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
+    val textColor = if (lit) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant
+    Row(modifier, verticalAlignment = Alignment.CenterVertically) {
         Row(
             Modifier
-                .onGloballyPositioned { onPlaced(it.toAnchor()) }
+                .onGloballyPositioned { onConsolePlaced(it.toAnchor()) }
                 .clip(CircleShape)
-                .background(if (highlighted) MaterialTheme.colorScheme.secondaryContainer else Color.Transparent)
-                .border(2.dp, if (highlighted) accent else Color.Transparent, CircleShape)
+                .background(if (consoleFocused) MaterialTheme.colorScheme.secondaryContainer else Color.Transparent)
+                .border(2.dp, if (consoleFocused) accent else Color.Transparent, CircleShape)
+                .clickable(onClick = onConsoleClick)
                 .padding(start = 4.dp, end = 12.dp, top = 4.dp, bottom = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Icon(
-                if (collapsed) Icons.AutoMirrored.Filled.KeyboardArrowRight else Icons.Default.KeyboardArrowDown,
-                contentDescription = if (collapsed) "Expand" else "Collapse",
-                tint = textColor,
-            )
+            Icon(Icons.Default.KeyboardArrowDown, contentDescription = "Choose a console", tint = textColor)
             Text(
                 group.title,
                 style = MaterialTheme.typography.titleMedium,
@@ -1866,31 +2020,22 @@ private fun GroupHeader(
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.padding(start = 4.dp),
             )
-            if (collapsed) {
-                Text(
-                    "${group.games.size}",
-                    style = MaterialTheme.typography.labelLarge,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(start = 8.dp),
-                )
-            }
         }
-        if (!collapsed) {
-            var anchor by remember { mutableStateOf(MenuAnchor(0, 0, 0)) }
-            SortChip(
-                order = group.sort,
-                onClick = { onSortClick(anchor) },
-                modifier = Modifier.padding(start = 8.dp).onGloballyPositioned { anchor = it.toAnchor() },
-            )
-        }
+        SortChip(
+            order = group.sort,
+            focused = sortFocused,
+            accent = accent,
+            onClick = onSortClick,
+            modifier = Modifier.padding(start = 8.dp).onGloballyPositioned { onSortPlaced(it.toAnchor()) },
+        )
     }
 }
 
 /** The console's sort order next to its name. Tapping it opens the list of orders. */
 @Composable
-private fun SortChip(order: SortOrder, onClick: () -> Unit, modifier: Modifier = Modifier) {
+private fun SortChip(order: SortOrder, onClick: () -> Unit, modifier: Modifier = Modifier, focused: Boolean = false, accent: Color = Color.Unspecified) {
     if (LocalRetro.current) {
-        RetroButton(onClick = onClick, modifier = modifier, height = 34.dp) { color ->
+        RetroButton(onClick = onClick, modifier = modifier, height = 34.dp, focused = focused) { color ->
             Text(order.label, style = MaterialTheme.typography.labelLarge, color = color, maxLines = 1)
             PixelIcon(PixelIcons.ArrowDown, color, Modifier.padding(start = 8.dp).size(width = 14.dp, height = 8.dp))
         }
@@ -1902,6 +2047,7 @@ private fun SortChip(order: SortOrder, onClick: () -> Unit, modifier: Modifier =
         shape = CircleShape,
         color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.75f),
         contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+        border = if (focused) BorderStroke(3.dp, accent) else null,
     ) {
         Row(
             Modifier.height(30.dp).padding(start = 12.dp, end = 6.dp),
@@ -1915,8 +2061,9 @@ private fun SortChip(order: SortOrder, onClick: () -> Unit, modifier: Modifier =
 
 /**
  * One console's games as a carousel: the selected game sits in the middle at full size, and the others
- * shrink and fade with their distance from it. With enough games it loops, so there are games on both
- * sides of the first one too. A console without the focus steps back a little as a whole.
+ * shrink and fade with their distance from it. It loops, so there are games on both sides of the
+ * first one too. While the D-pad is elsewhere it steps back a little as a whole. When the console
+ * shows ([entrance]), its covers rise into place from the middle out.
  */
 @Composable
 private fun GroupRow(
@@ -1928,6 +2075,7 @@ private fun GroupRow(
     /** Space on either side of the middle cover, so it sits in the centre of the screen. */
     sidePadding: Dp,
     showTitles: Boolean,
+    entrance: Entrance,
     onFocus: () -> Unit,
     onLaunch: (Game) -> Unit,
     /** Holding a game (a long press) opens its info. */
@@ -1967,9 +2115,12 @@ private fun GroupRow(
                     if (page != pager.currentPage) scope.launch { pager.animateScrollToPage(page) }
                 }
             }
+            // When the console shows, the middle cover rises in first, then the ones beside it. Read
+            // without observing, so moving the carousel doesn't recompose every page.
+            val order = remember { Snapshot.withoutReadObservation { (page - pager.currentPage).absoluteValue } }
             // Scale only. Changing alpha here would flatten the card into an offscreen layer and clip
             // its shadow at the edges.
-            val scaled = Modifier.height(coverHeight).graphicsLayer {
+            val scaled = Modifier.riseIn(entrance, order, distance = 60.dp).height(coverHeight).graphicsLayer {
                 val scale = lerp(1f, 0.84f, distance()) * rowScale
                 scaleX = scale
                 scaleY = scale

@@ -368,6 +368,8 @@ fun StatusPanel(state: StatusPanelState, status: SystemStatus, swapAB: Boolean, 
     val firstNotification = lines.indexOfFirst { it.kind == Line.NOTIFICATION || it.kind == Line.NOTIFICATION_ACCESS }
     fun listIndex(lineIndex: Int) = if (firstNotification in 0..lineIndex) lineIndex + 1 else lineIndex
     val listState = rememberLazyListState()
+    // The lines come in as a wave when the panel opens.
+    val entrance = rememberEntrance()
     // Keep the selected line in view.
     LaunchedEffect(selected, lines.size) {
         val info = listState.layoutInfo
@@ -387,7 +389,7 @@ fun StatusPanel(state: StatusPanelState, status: SystemStatus, swapAB: Boolean, 
                 state = listState,
                 modifier = Modifier.padding(top = 10.dp).weight(1f, fill = false),
                 verticalArrangement = Arrangement.spacedBy(2.dp),
-            ) {
+            ) { rising(entrance) {
                 lines.forEachIndexed { index, line ->
                     if (index == firstNotification) {
                         item(key = "heading") { PanelHeading(if (line.kind == Line.NOTIFICATION) "Notifications (${notifications.size})" else "Notifications") }
@@ -416,7 +418,7 @@ fun StatusPanel(state: StatusPanelState, status: SystemStatus, swapAB: Boolean, 
                         )
                     }
                 }
-            }
+            } }
             // What the buttons do on the selected line; the Close one can be tapped too.
             Row(
                 Modifier.padding(top = 10.dp),

@@ -361,8 +361,22 @@ object ConsoleIcons {
         "windows" -> WINDOWS
         PeanutsNative.PLATFORM_ID, "banananative", Recompa.PLATFORM_ID -> CHIP
         "android" -> ANDROID
+        "home" -> HOME
         else -> null
     }
+
+    /** Not a console: the Home view's tag in the bottom info bar. */
+    private val HOME = PixelArt(
+        "......##......",
+        "....##..##....",
+        "..##......##..",
+        "##..........##",
+        ".#..........#.",
+        ".#...####...#.",
+        ".#...#..#...#.",
+        ".#...#..#...#.",
+        ".############.",
+    )
 }
 
 /**

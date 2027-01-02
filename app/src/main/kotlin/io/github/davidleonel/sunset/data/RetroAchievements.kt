@@ -101,6 +101,24 @@ data class RaListedGame(val id: Long, val title: String, val achievements: Int, 
 
 data class RaProfile(val user: String, val points: Int, val softcorePoints: Int)
 
+/** An achievement the user earned lately (see [RetroAchievementsClient.recentUnlocks]). */
+data class RaUnlock(
+    val id: Long,
+    val title: String,
+    val description: String,
+    val points: Int,
+    val badge: String,
+    val game: String,
+    /** As RetroAchievements writes it: "2024-05-01 18:22:03". */
+    val date: String,
+    val hardcore: Boolean,
+) {
+    val badgeUrl: String get() = "${RetroAchievementsClient.MEDIA}/Badge/$badge.png"
+}
+
+/** The user's points and latest unlocks, for the Home view. */
+data class RaSummary(val user: String, val points: Int, val softcorePoints: Int, val unlocks: List<RaUnlock>)
+
 class RaException(message: String, val lasting: Boolean = false) : Exception(message)
 
 /**
@@ -113,6 +131,25 @@ class RetroAchievementsClient(private val user: String, private val key: String)
             ?: throw RaException("RetroAchievements sent an answer Sunset doesn't understand")
         if (json.optString("User").isEmpty()) throw RaException("RetroAchievements doesn't know the user $user", lasting = true)
         return RaProfile(json.optString("User"), json.optInt("TotalPoints"), json.optInt("TotalSoftcorePoints"))
+    }
+
+    /** The achievements the user earned in the last [minutes], newest first (hardcore ones win over the same softcore ones). */
+    fun recentUnlocks(minutes: Int): List<RaUnlock> {
+        val array = get("API_GetUserRecentAchievements.php", listOf("u" to user, "m" to minutes.toString())) as? JSONArray
+            ?: throw RaException("RetroAchievements sent an answer Sunset doesn't understand")
+        return (0 until array.length()).mapNotNull { i ->
+            val a = array.optJSONObject(i) ?: return@mapNotNull null
+            RaUnlock(
+                id = a.optLong("AchievementID"),
+                title = a.optString("Title"),
+                description = a.optString("Description"),
+                points = a.optInt("Points"),
+                badge = a.optString("BadgeName"),
+                game = a.optString("GameTitle"),
+                date = a.optString("Date"),
+                hardcore = a.optInt("HardcoreMode") == 1,
+            )
+        }
     }
 
     /** Every game of a console that has achievements, with its hashes. A big answer: cache it. */

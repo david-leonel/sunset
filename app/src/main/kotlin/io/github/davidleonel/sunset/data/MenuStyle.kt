@@ -6,7 +6,7 @@ enum class MenuStyle(val label: String) {
     CAROUSEL("Carousel"),
     /** A row of equally sized tiles with an outline on the selected one, plus an app dock. */
     TILES("Tiles"),
-    /** One row per console, one below the other, under a top bar that switches between views. */
+    /** One console at a time, picked from a menu on its name, under a top bar that switches between views. */
     GROUPS("Groups"),
 }
 

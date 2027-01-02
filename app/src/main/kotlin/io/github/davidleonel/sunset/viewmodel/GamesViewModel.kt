@@ -9,6 +9,7 @@ import io.github.davidleonel.sunset.data.Game
 import io.github.davidleonel.sunset.data.GameDetails
 import io.github.davidleonel.sunset.data.GameMedia
 import io.github.davidleonel.sunset.data.RaResult
+import io.github.davidleonel.sunset.data.RaSummary
 import io.github.davidleonel.sunset.data.ScreenScraperClient
 import io.github.davidleonel.sunset.data.SgdbGame
 import io.github.davidleonel.sunset.data.SgdbGrid
@@ -49,10 +50,6 @@ class GamesViewModel(application: Application) : AndroidViewModel(application) {
         graph.settings.update { groupSorts = sorts }
     }
 
-    fun setGroupCollapsed(groupId: String, collapsed: Boolean) {
-        val current = graph.settings.current.collapsedGroups
-        graph.settings.update { collapsedGroups = if (collapsed) current + groupId else current - groupId }
-    }
 
     // ---------------------------------------------------------------- details, pictures, manuals
 
@@ -73,6 +70,17 @@ class GamesViewModel(application: Application) : AndroidViewModel(application) {
     suspend fun achievements(game: Game, force: Boolean = false): RaResult = graph.achievements.achievements(game, force)
 
     fun supportsAchievements(game: Game): Boolean = graph.achievements.supports(game)
+
+    /** The user's points and latest unlocks, for the Home view. */
+    suspend fun achievementSummary(): RaSummary? = graph.achievements.summary()
+
+    // ---------------------------------------------------------------- Home
+
+    /** The Home view showed the "trophy unlocked" banner for these milestones. */
+    fun markMilestonesSeen(ids: Set<String>) {
+        val seen = graph.settings.current.milestonesSeen
+        graph.settings.update { milestonesSeen = seen + ids }
+    }
 
     // ---------------------------------------------------------------- edits
 

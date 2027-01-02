@@ -80,7 +80,11 @@ fun GamesRoute(
     // RetroAchievements, once the user signed in.
     val raUser = settings.raUser
     val achievements = remember(raUser) {
-        if (raUser != null) AchievementsActions(load = vm::achievements, supports = vm::supportsAchievements) else null
+        if (raUser != null) {
+            AchievementsActions(load = vm::achievements, supports = vm::supportsAchievements, summary = vm::achievementSummary)
+        } else {
+            null
+        }
     }
     // Descriptions and videos, from ES-DE's data on the device, or from ScreenScraper once this build
     // can use it and the user has signed in.
@@ -133,8 +137,6 @@ fun GamesRoute(
             sortOrder = settings.sortOrder,
             groupSorts = settings.groupSorts,
             onGroupSort = vm::setGroupSort,
-            collapsedGroups = settings.collapsedGroups,
-            onGroupCollapsed = vm::setGroupCollapsed,
             showHints = settings.showHints,
             installedEmulators = device.installedEmulators,
             onToggleFavorite = vm::toggleFavorite,
@@ -166,6 +168,8 @@ fun GamesRoute(
             achievements = achievements,
             raGames = raGames,
             case = case,
+            milestonesSeen = settings.milestonesSeen,
+            onMilestonesSeen = vm::markMilestonesSeen,
         )
     } else {
         GamesScreen(

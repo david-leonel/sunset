@@ -15,7 +15,7 @@ GitLab master branch).
   it is UI.
 - **The language and UI toolkit are the right choice** for an Android launcher (section 6). The emulator launches now
   follow ES-DE's tested commands (5.3) and are data files a player can correct (4.5.1); the state is split into one
-  view model per screen over a shared `AppGraph` (4.1). What is still weak: few tests beyond the data layer, the
+  view model per screen over a shared `AppGraph` (4.1). What is still weak: no automated tests, the
   UI re-filtering the whole library on every change, and launches nobody has tried on the Odin yet (5.2).
 
 ---
@@ -35,7 +35,7 @@ GitLab master branch).
 | Networking | `HttpURLConnection` + `org.json` (hand-written client) | - |
 | Images | Hand-written `LruCache` caches + `BitmapFactory`; Coil only in the artwork picker | Coil 3.7.0 |
 | Android SDK | minSdk 26 (Android 8), targetSdk 37, compileSdk 37.2 | - |
-| Tests and CI | JUnit 4 on the JVM (`gradlew testDebugUnitTest`), GitHub Actions (`.github/workflows/build.yml`) | 4.13.2 |
+| CI | GitHub Actions (`.github/workflows/build.yml`) builds the debug APK; there are no automated tests | |
 
 All versions are in `gradle/libs.versions.toml`.
 
@@ -71,6 +71,7 @@ app/src/main/kotlin/io/github/davidleonel/sunset/
     GameInfoSource.kt      Details, videos, pictures and manuals: ES-DE's first, then ScreenScraper's
     DeviceState.kt         All files access, default home app, installed emulators, as one StateFlow
     Messages.kt            The snackbar messages, from anywhere (workers included)
+    Home.kt                The Home view's lists, play stats, "Pick for you" and Sunset's milestones, worked out from the library
     Definitions.kt         Reads assets/systems/*.json and the player's files in /storage/emulated/0/Sunset, merges them
     Platforms.kt           The systems (30 from platforms.json, plus Peanuts Native and Recompa built in): lookups
     Emulators.kt           The emulators (51 from emulators.json), after ES-DE's: package, activity, a Launch (action,
@@ -106,7 +107,9 @@ GameDetailsRepository.kt  On-demand lookups and video downloads, one request at 
     Routes.kt              GamesRoute, AppsRoute, SetupRoute, SettingsRoute: each reads its view model, feeds its screen
     GamesScreen.kt         Main view: platform pills, carousel, gamepad handling, hint bar, edit dialog wiring
     TilesView.kt           Tile-row layout
-    GroupsScreen.kt        Groups menu style: sticky top bar with the view menu, one row per console
+    GroupsScreen.kt        Groups menu style: sticky top bar with the view menu, one console at a time with its console menu
+    Motion.kt              The motion every page shares: rising in (riseIn, riseInPlace, rising), focusPop, ThemedTitle, revealIn, floatDown, shine
+    HomeView.kt            Groups: the Home view (hero, rows, cards, milestone banner, drifting picture) and HomeState
     Dock.kt                Bottom dock (up to 8 apps + Apps + Settings), its dialogs
     AppsScreen.kt          Apps page; its grid and app menu (AppsGrid) are also the Groups style's Android view
     EditGameDialog.kt      Rename, favorite, collections, per-game emulator, artwork, move/uninstall
@@ -138,9 +141,6 @@ RetroBackground.kt     Retro versions of the drawn backgrounds (dithered sky, pi
 
 app/src/main/assets/systems/
   emulators.json, platforms.json   The emulators and systems (4.5.1)
-
-app/src/test/kotlin/io/github/davidleonel/sunset/data/
-  DefinitionsTest, EmulatorsTest, EsDeTest, LibraryPlanTest, RomScannerTest   JVM unit tests (TestDefinitions loads the JSON)
 ```
 
 ---
@@ -162,7 +162,8 @@ app/src/test/kotlin/io/github/davidleonel/sunset/data/
    rescans ROMs if the last scan is older than 30 seconds, or at once if the player's emulator and system files
    changed. It first ends the play session of the game it started, if any (4.5).
 5. `MainActivity` is `singleTask`, so pressing Home while Sunset is the home app calls `onNewIntent` with
-   `CATEGORY_HOME`. That increments `AppGraph.homePresses`; `SunsetRoot` goes back to the games view on it and
+   `CATEGORY_HOME`. That increments `AppGraph.homePresses`; `SunsetRoot` goes back to the games view (its Home
+   view in the Groups style) on it and
    the games screens close their overlays (menus, search, game info, manual, status panel, dialogs). A count
    rather than an event, so a press that arrives while the screens aren't collecting is still seen.
 
@@ -240,10 +241,6 @@ all toggles and enums, dock order (JSON list of ids), per-platform emulator choi
   `GameDao.setPath` moves the row, so its id, and with it the collections, details, RetroAchievements match, play
   time and covers, stay. No schema change was needed. File hashes were left out: reading every game on each scan
   would be too slow on a handheld. The result counts `moved` next to `added` and `removed`.
-- `RomScannerTest` (JVM unit tests on temporary folders) covers playlists, cue and gdi sheets, first discs, PS3
-  folders, the titles and `placeOf`. `LibraryPlanTest` covers the plan: a card under a new name, a move into a
-  subfolder, the place winning over the name, ambiguous matches, another system, a card that is out, and titles.
-
 It uses `java.io.File` with "All files access" (`MANAGE_EXTERNAL_STORAGE`). This is fast and is what ES-DE and similar
 frontends also rely on.
 
@@ -332,9 +329,7 @@ if needed.
   last read; if they changed it reads everything again, refreshes the installed emulators and restarts the scan,
   so a new folder name or extension counts at once.
 - The JSON shapes are `EmulatorJson` (its package under the key `"package"`), `LaunchJson`, `FileLaunchJson` and
-  `PlatformJson`, with the template placeholders of 4.5. `DefinitionsTest` checks that the built-in files parse
-  without problems and have every system's emulators, the merge, and the handling of broken files and entries;
-  `TestDefinitions` loads the same files for the other tests.
+  `PlatformJson`, with the template placeholders of 4.5.
 
 ### 4.6 Artwork
 
@@ -367,7 +362,7 @@ if needed.
   after 5 minutes. `GameInfoSource.details` asks ES-DE first (`DetailsResult.source` = `ESDE`, so the notes name
   it), then ScreenScraper; video, back cover, disc and manual likewise, so ES-DE's media work for games ScreenScraper
   found too. `EsDe.media` remembers what it found for `cachedMedia`. Changing the folder drops the pictures taken
-  from the old one. `EsDeTest` covers the game list reader.
+  from the old one.
 - **On demand:** 700 ms after a game gets the focus, `GameDetailsRepository.details` returns the saved row from
   `game_details`, or looks the game up. The year, genre and players show after the title in the bottom info bar.
   Moving on drops them at once; a running lookup finishes in `AppGraph.scope` and is saved. The description and
@@ -413,6 +408,10 @@ if needed.
   bottom info bar. Lookups are shared per game and run one at a time in `AppGraph.scope`; a refused key
   blocks them until the account changes, anything else makes that game wait a minute.
 - Groups reads a game's progress 1.2 s after it gets the focus; the game info reads it when it opens.
+- **Home view:** `summary()` reads the user's points (`API_GetUserProfile`) and the achievements they earned in the
+  last 30 days (`API_GetUserRecentAchievements`, newest first, 12 kept) under the same lock, kept for 10 minutes
+  and dropped when a play session ends; the last one read stands in when the site can't be reached. The unlocked
+  and mastered counts come from `ra_games`.
   `AchievementsActions` is null until the user signs in, which hides the tab and the count.
 - Badges and icons come from `media.retroachievements.org` (`BuildConfig.RA_MEDIA_BASE`) through Coil, unfiltered in
   Retro. Debug builds can point `retroachievements.apibase` and `retroachievements.mediabase` at a stand-in server.
@@ -438,22 +437,60 @@ if needed.
   them, each through its route (4.1), which collects its own view model's flows and passes them to the screen as
   parameters (`SettingsScreen` still takes about 50). Navigation Compose wasn't added: four screens in a `when`
   need no back stack.
-- Back never closes the app (it is a home screen); it returns to the games view.
+- Back never closes the app (it is a home screen); it returns to the games view, and in the Groups style on to its
+  Home view.
 - **Games view:** platform pills (All, Favorites, each collection with games in the view, each detected system, Apps),
   sort order (recent, A-Z, added), and one of three layouts:
   - *Carousel:* `HorizontalPager`; cards scale and dim with distance from the center.
   - *Tiles:* `LazyRow` of equal tiles with an outline on the selection, plus the dock.
-  - *Groups:* its own screen (`GroupsScreen`). A `VerticalPager` with one full-height page per console, each holding a
-    carousel-style `HorizontalPager` (the selected game in the middle; with 7+ games it loops over a million virtual pages,
-    starting in the middle, `LOOP_MIN_GAMES` / `LOOP_PAGES`), between a top bar and a bottom bar that don't scroll
-    (the bottom info bar, `BottomInfoBar`: the console and the selected game's title, or "Android" and the focused
-    app, plus the status button at the right). The
-    vertical pager decides which console has the focus, so the D-pad and a swipe agree. The carousels' states are held
-    by the screen, so the D-pad drives the console in focus and every console keeps its place. Each console's header collapses
-    it and holds its own sort order; both are saved in `Prefs` (`collapsedGroups`, `groupSorts`). Menus (views, sort
-    order, Y's console menu) are drawn inside the screen by one `PopupMenu`. The bar has a view menu (Emulation, Recomps, Android; the view is kept in `SunsetRoot`, not saved)
+  - *Groups:* its own screen (`GroupsScreen`). One console at a time (`GroupList` with a single `GroupRow`, inside
+    `key(view, group.id)` so a new console rises in): a carousel-style `HorizontalPager` (the selected game in the
+    middle; with 2+ games it loops over a million virtual pages, starting in the middle, `LOOP_MIN_GAMES` /
+    `LOOP_PAGES`), between a top bar and a bottom bar that don't scroll (the bottom info bar, `BottomInfoBar`: the
+    console and the selected game's title, or "Android" and the focused app, plus the status button at the right).
+    The console showing is picked per view and pill (`pickedGroups`, keyed `"view|pill"`, held by the screen); the
+    first one otherwise. Its header (`GroupHeader`) is the console's name as a button, which drops down the console
+    menu (titled "Consoles", or "Recomps" in that view), and its sort button; the D-pad reaches them up from the
+    games (`headerFocus`, `headerItem`), and down from the top bar lands there too. The carousels' states are held by
+    the screen (`pagerFor`), so every console keeps its place while another shows. Each console's sort order is
+    saved in `Prefs` (`groupSorts`). Menus (views, consoles, sort order) are drawn inside the screen by one
+    `PopupMenu`, which floats down from its button and scrolls to the highlighted entry when it is taller than the
+    room below the button. The bar has a view menu (Emulation, Recomps, Android; the view is kept in `SunsetRoot`, not saved)
     and only the Favorites and collection pills. The Android view is the Apps page's `AppsGrid`: its tiles take the
     focus themselves, and `GroupsScreen` only moves it between the grid's top row and the view menu button.
+  - *Home (Groups):* the first view of the menu, where Sunset starts (`SunsetRoot.libraryView`), and where the
+    Home button and B with nothing open lead (a `BackHandler` declared before the others, so everything else B does
+    comes first). `HomeView` draws it; `GroupsScreen` keeps its top bar, search, game info, edit dialog, bottom info
+    bar (the greeting, day and time, from `rememberMinuteClock`) and status panel, and hands it the keys:
+    `HomeState` holds the section in focus (`HomeSection`: the recent row, the cards, favorites, the newest games;
+    empty ones are left out), the place in each, the hero (the last game that had the focus, so the top stays put
+    on the cards) and the pick. `current` is the hero, so the details lookup (ES-DE's, ScreenScraper's; in both
+    themes here), the RetroAchievements read and the "Game artwork" background follow it. What it shows comes from
+    `data/Home.kt` (`homeLists`, pure functions): played entries newest first (apps from the Apps page too, so
+    `play` starts those without the launch animation), favorites, the newest ROMs, `playStats`, `pickPool` (never
+    started, else not for 30 days) and `milestones`, ten of Sunset's own, computed from the library every time so
+    they can't be lost. Those reached since the banner last showed (`Prefs.milestonesSeen`) drop in one after
+    the other, once the start-up curtain is gone (`LocalCurtainUp`, provided by `SunsetRoot`). The hero's picture
+    (`HomeBackdrop`) is `BackdropCache.pixels` (240 pixels across, unblurred) in Retro, drawn without filtering and
+    faded by a Bayer-dithered mask built once per size, or `BackdropCache.render` in Modern with gradient fades;
+    it drifts and zooms with the theme's clock (Retro: a step every 500 ms, so the full-screen layer redraws twice
+    a second) and changes in an 8-step dither dissolve (Retro) or a cross-fade. Its layer is offscreen only while
+    there is a picture. The covers rise in one after the other and pop on focus (springs, read in layers), cards
+    count up and fill their bars when they first scroll into view, and trophies and badges glint every few
+    seconds (`shine`: one 650 ms sweep, `SrcAtop` on an offscreen layer, nothing in between). The Home view's
+    callbacks are remembered once in `GroupsScreen`, so a move recomposes only the two covers whose focus
+    changed. The hero's cover (`HeroArt`; an app's icon on a panel) turns in from edge-on for each new hero, in
+    15° steps in Retro.
+  - *Motion (every page, `Motion.kt`):* `rememberEntrance(key)` notes when a group of items showed (once the start-up
+    curtain is gone). `riseIn(entrance, order)` is for covers: Home, Groups and the Carousel style, the middle one
+    first (its distance from the middle, read once without observing the pager). `riseInPlace` is for rows and
+    tiles: its delay comes from where the item is first placed on screen, so they come in as a wave from the top
+    left; the Apps grid (and the Android view), the Tiles row, the dock and the setup cards use it, and Settings,
+    Search and the status panel through `rising(entrance) { ... }`, a `LazyListScope` that wraps every item. Items
+    composed more than 900 ms after the entrance simply appear, so scrolling never animates. Also `focusPop`, the
+    bounce on the item in focus (app icons, dock, setup cards, Home covers), `ThemedTitle` (typed out in Retro: page
+    titles, console names, the Carousel's and Tiles' game title), `floatDown` (menus), `revealIn` and `shine`.
+    Everything answers a key press or a page opening; only `shine` repeats, and the Animations setting stops it.
   - *Search (Groups):* a button left of Settings opens `SearchOverlay`, which drops down over the current view. It
     looks through every game in the games view plus every app (`SearchEntry` per game, rebuilt when either list
     changes). Titles and console names are folded with `searchForm` (NFD, marks removed, lower case, punctuation to
@@ -461,8 +498,8 @@ if needed.
     with the first query word, then A-Z, capped at 60. An empty query lists the last 8 played. The text field has the
     keyboard focus while the D-pad is in it; moving down hands the focus back to the screen's `Box`, and the highlighted
     row (`searchSelected`, -1 for the field) is driven by `GroupsScreen`'s key handler. "Go to" switches the view
-    (Recomps for recomps, Android for apps), then `goToGameId` waits for that view's consoles and scrolls the
-    vertical pager and the console's carousel to the game.
+    (Recomps for recomps, Android for apps), then `goToGameId` waits for that view's consoles, picks the game's
+    console and scrolls its carousel to the game.
   - *Status (Groups):* `HideStatusBar`, called by `SunsetRoot` while the Groups menu style is chosen, hides Android's
     status bar on every screen, Settings and the setup included (`WindowInsetsControllerCompat`,
     `BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE`, so a swipe from the top still shows it for a moment). It hides it again on
@@ -635,7 +672,7 @@ if needed.
 | M7 | Artwork matching takes the first SteamGridDB result for the title, with no platform hint. One source only, and it needs an API key. | Wrong covers for common titles ("Tetris", remakes, ports). |
 | M8 | "Already tried" lists are `SharedPreferences` string sets that grow forever and are rewritten on every change. | Minor slowness and clutter; belongs in the database. |
 | M9 | ~~Scans and artwork downloads run in the ViewModel scope~~ Done: WorkManager jobs (4.3.1). ScreenScraper and RetroAchievements lookups run in `AppGraph.scope`, which lasts as long as the process. | |
-| M10 | Tests cover the data layer only (32 JVM unit tests: scanner, moved games, ES-DE's game lists, emulator choice, the definitions files), run by CI (GitHub Actions) on every push. Still missing: Room migration tests, UI tests, a minified release build. | Regressions in the screens go unnoticed until someone tries the app. |
+| M10 | No automated tests: the unit tests were removed for now, and CI (GitHub Actions) only builds the APK on every push. Also missing: a minified release build. | Regressions go unnoticed until someone tries the app. |
 
 **Low**
 
@@ -717,9 +754,8 @@ Next steps, in priority order (the first two decide whether games launch):
    when searching.
 9. **One input layer** that maps key codes to actions (Confirm, Back, Menu, Next/Previous page, ...), supports
    remapping, and gives every screen the same focus behavior.
-10. **Quality:** partly done: unit tests for title cleaning, moved games, emulator choice and the definitions, and CI
-    (GitHub Actions). Still to do: intent building tests, Room migration tests, Compose UI tests for navigation,
-    release signing and R8, UI text in `strings.xml`, clear the build warnings.
+10. **Quality:** partly done: CI (GitHub Actions) builds the APK. The unit tests were removed for now and are not
+    being written. Still to do: release signing and R8, UI text in `strings.xml`, clear the build warnings.
 11. ~~**Launcher behavior:** `RoleManager` for "set as home"~~ Done (4.7), like `onNewIntent`, so Home returns to the
     games view.
 
@@ -727,13 +763,14 @@ Next steps, in priority order (the first two decide whether games launch):
 
 ## 8. Feature ideas
 
-Done since this list was written: search (Groups), the game details page (game info), play time, RetroAchievements,
+Done since this list was written: the Home view (a "Continue playing" row, stats, milestones, a game to try),
+search (Groups), the game details page (game info), play time, RetroAchievements,
 the status panel with quick settings, menu sounds and vibration, manuals, back covers and discs, ES-DE's game lists
 and media, multi-disc games, arcade names, 3DS, Wii U, PS3 and Windows games.
 
 **Library**
 - A gamepad-friendly on-screen keyboard for search.
-- A "Continue playing" row, filters (genre, unplayed, favorites).
+- Filters (genre, unplayed, favorites).
 - Collections: custom order inside a collection (for example by release), cover art for the collection itself.
 - Duplicate merging (the same game in two regions or formats), region preference.
 - Import ES-DE's favorites and play counts (its `gamelist.xml` has them; only details and media are read now).

@@ -1,7 +1,6 @@
 package io.github.davidleonel.sunset.ui
 
 import androidx.activity.compose.BackHandler
-import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
@@ -34,6 +33,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -54,7 +54,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -172,13 +171,14 @@ fun SetupScreen(
                 Modifier.fillMaxSize().verticalScroll(rememberScrollState()),
             ) {
                 val (title, description) = pageText(step)
+                val entrance = rememberEntrance()
                 Column(Modifier.onSizeChanged { headerPx = it.height }) {
-                    Text(title, style = MaterialTheme.typography.headlineMedium)
+                    ThemedTitle(title, MaterialTheme.typography.headlineMedium, LocalContentColor.current, maxLines = 2)
                     Text(
                         description,
                         style = MaterialTheme.typography.bodyLarge,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(top = 8.dp, bottom = 16.dp),
+                        modifier = Modifier.padding(top = 8.dp, bottom = 16.dp).riseInPlace(entrance, distance = 16.dp),
                     )
                 }
                 when (step) {
@@ -381,7 +381,7 @@ private fun pageText(step: Step): Pair<String, String> = when (step) {
         "Retro brings pixel fonts, warm 70s colors, pixel corners and pixel-art backgrounds."
     Step.Menu -> "How should your games look?" to
         "Carousel keeps one game in the centre. Tiles shows a row you scroll through, with an app dock along the bottom. " +
-        "Groups shows one console at a time, and up and down move to the next one."
+        "Groups shows one console at a time: press its name to pick another from a menu."
     Step.Titles -> "Show game titles?" to "Titles can appear under the artwork, or you can keep it to artwork only."
     Step.Shape -> "Cover shape" to
         "Most covers on SteamGridDB are portrait like a game box. Square covers suit cartridges, discs and apps. " +
@@ -441,6 +441,8 @@ private fun <T> OptionCards(
         while (perRow < maxPerRow && (previewFor(perRow) < cardWidth(perRow) / 2.2f) && cardWidth(perRow + 1) >= 96.dp) perRow++
         val cardW = cardWidth(perRow)
         val previewHeight = previewFor(perRow).coerceIn(cardW / 2.6f, cardW / 1.6f)
+        // A new page (the cards live inside the page's key) brings its cards in as a wave.
+        val entrance = rememberEntrance()
         Column(verticalArrangement = Arrangement.spacedBy(gap)) {
             options.chunked(perRow).forEach { rowOptions ->
                 Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -450,7 +452,7 @@ private fun <T> OptionCards(
                             label = label(option),
                             onClick = { onSelect(option) },
                             previewHeight = previewHeight,
-                            modifier = Modifier.weight(1f),
+                            modifier = Modifier.weight(1f).riseInPlace(entrance, distance = 40.dp, shrink = true),
                         ) { preview(option, option == selected) }
                     }
                     // Keeps the cards of a short last row the same width as the others.
@@ -472,7 +474,6 @@ private fun OptionCard(
 ) {
     val interaction = remember { MutableInteractionSource() }
     val focused by interaction.collectIsFocusedAsState()
-    val scale by animateFloatAsState(if (focused) 1.04f else 1f, label = "cardScale")
     val border = when {
         selected -> BorderStroke(3.dp, MaterialTheme.colorScheme.primary)
         focused -> BorderStroke(2.dp, MaterialTheme.colorScheme.onSurfaceVariant)
@@ -480,7 +481,7 @@ private fun OptionCard(
     }
     Surface(
         modifier = modifier
-            .graphicsLayer { scaleX = scale; scaleY = scale }
+            .focusPop(focused, amount = 0.04f, lift = 3.dp)
             .selectable(
                 selected = selected,
                 interactionSource = interaction,
@@ -645,7 +646,6 @@ private fun GroupsPreview() {
             }
         }
         // One console per screen: its name, then a carousel with the selected game in the middle.
-        // The other consoles are above and below it.
         Column(Modifier.weight(1f).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Box(
                 Modifier.width(30.dp).height(4.dp).clip(CircleShape)

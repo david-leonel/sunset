@@ -167,10 +167,10 @@ class Prefs(context: Context) {
         get() = sp.getBoolean("show_dock", true)
         set(value) = sp.edit().putBoolean("show_dock", value).apply()
 
-    /** Groups menu style: consoles folded down to their name, by platform id ("__apps" for the apps row). */
-    var collapsedGroups: Set<String>
-        get() = sp.getStringSet("groups_collapsed", emptySet())?.toSet() ?: emptySet()
-        set(value) = sp.edit().putStringSet("groups_collapsed", value).apply()
+    /** Home view: the milestones (see [milestones]) whose "trophy unlocked" banner has been shown. */
+    var milestonesSeen: Set<String>
+        get() = sp.getStringSet("milestones_seen", emptySet())?.toSet() ?: emptySet()
+        set(value) = sp.edit().putStringSet("milestones_seen", value).apply()
 
     /** Groups menu style: the sort order picked for one console. Consoles without one use [sortOrder]. */
     var groupSorts: Map<String, SortOrder>

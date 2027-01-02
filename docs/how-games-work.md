@@ -216,20 +216,22 @@ flowchart TD
 - **Sort order** (`Settings > Sort order`): recently played, A-Z, or recently added.
 - **Tiles** (`ui/TilesView.kt`) show as many equal tiles as fit, with an outline on the selected one. **Carousel**
   keeps the selected game in the middle.
-- **Groups** (`ui/GroupsScreen.kt`) shows one console at a time, filling the screen, A-Z by console name, with apps in
-  the games view as a last "Apps" console. Up / down (or a vertical swipe) moves a whole screen to the console above or
-  below. Each console is a carousel with the selected game in the middle at full size, the rest smaller and faded. A
-  console with 7 or more games loops (past the last game comes the first again), so there are games on both sides of
-  the first one; smaller ones stop at both ends, so the same cover never shows twice at once. A bar along the bottom,
-  fixed like the top one, shows the console's name and the selected game's title. A collapsed console keeps its screen, with its name and game count. Each console can be collapsed to its
-  name (tap the header, or Y) and has its own sort order (the chip next to its name, or Y); consoles you haven't
-  changed use `Settings > Sort order`. Both are saved (`groups_collapsed` and `group_sorts` in `data/Prefs.kt`).
+- **Groups** (`ui/GroupsScreen.kt`) shows one console at a time, filling the screen. Its name, at the top left, is a
+  button: A on it (up from the games to reach it) or a tap drops down a menu of every console, A-Z by name, with apps
+  in the games view as a last "Apps" console, and picking one shows it instead. The console you pick stays picked for
+  each view and pill until you open Settings or the Apps page. The console is a carousel with the selected game in the middle at full size,
+  the rest smaller and faded. It loops as soon as it has two games (past the last game comes the first again), so
+  there are games on both sides of the first one. A bar along the bottom, fixed like the top one, shows the console's
+  name and the selected game's title. Each console has its own sort order (the button next to its name, or Y);
+  consoles you haven't changed use `Settings > Sort order`. It is saved (`group_sorts` in `data/Prefs.kt`).
   Its top bar stays in place and starts with a view menu
-  (Emulation, Recomps, Android), followed by the Favorites and collection pills of that view. Android shows the same
+  (Home, Emulation, Recomps, Android), followed by the Favorites and collection pills of that view. Home, where
+  Sunset starts, shows the games played last, favorites and the newest games in rows, with cards for
+  RetroAchievements, milestones, play time and a game to try (`ui/HomeView.kt`, `data/Home.kt`). Android shows the same
   grid and app menu as the Apps page (`AppsGrid` in `ui/AppsScreen.kt`).
-  Recomps shows Peanuts Native's and Banana Native's games and Recompa's ports (section 3), one row per app, with the
-  same rows, collapsing and sorting.
-  There are no platform pills, because every console already has its own row.
+  Recomps shows Peanuts Native's and Banana Native's games and Recompa's ports (section 3), one app at a time, picked
+  from the same kind of menu (titled "Recomps"), with the same carousel and sorting.
+  There are no platform pills, because the console menu already lists every console.
 - **Covers** come from SteamGridDB once you enter an API key in `Settings > Artwork`. Sunset searches by title, saves
   the image on the device (`data/ArtworkRepository.kt`) and keeps it in memory (`ui/CoverImage.kt`), so covers work
   offline. Without a cover, a tile shows the system name and the title as text.
@@ -359,7 +361,7 @@ the details go to `Settings > About > Copy debug info`.
 | The games table | `data/Game.kt`, `data/GameDao.kt` |
 | Filtering, pills and sorting | `ui/GamesScreen.kt` |
 | Tiles | `ui/TilesView.kt` |
-| Groups (one row per console, view menu) | `ui/GroupsScreen.kt` |
+| Groups (one console at a time, console and view menus) | `ui/GroupsScreen.kt` |
 | Covers | `data/ArtworkRepository.kt`, `ui/CoverImage.kt` |
 | Choosing the emulator | `data/GameLauncher.kt` (`launch`), `data/Emulators.kt` (`forGame`, `resolve`) |
 | Building the launch request | `data/EmulatorLauncher.kt` |

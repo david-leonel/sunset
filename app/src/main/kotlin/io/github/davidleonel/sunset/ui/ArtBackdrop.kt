@@ -78,6 +78,29 @@ object BackdropCache {
         result
     }
 
+    /**
+     * [uri] shrunk to [columns] pixels across without blurring, for the Retro theme's Home view: drawn
+     * stretched without smoothing, it shows as big, sharp pixels. Null if the file can't be read.
+     */
+    suspend fun pixels(uri: String, columns: Int): Bitmap? = withContext(Dispatchers.IO) {
+        val key = "$uri|px$columns"
+        cache.get(key)?.let { return@withContext it }
+        val path = Uri.parse(uri).path ?: return@withContext null
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeFile(path, bounds)
+        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return@withContext null
+        var sample = 1
+        while (bounds.outWidth / (sample * 2) >= columns) sample *= 2
+        val decoded = BitmapFactory.decodeFile(path, BitmapFactory.Options().apply { inSampleSize = sample })
+            ?: return@withContext null
+        val width = columns.coerceAtMost(decoded.width)
+        val height = max(1, (width.toLong() * decoded.height / decoded.width).toInt())
+        val small = if (width == decoded.width) decoded else Bitmap.createScaledBitmap(decoded, width, height, true)
+        if (small !== decoded) decoded.recycle()
+        cache.put(key, small)
+        small
+    }
+
     /** Two rounds of horizontal and vertical box blur on a small bitmap. */
     private fun boxBlur(source: Bitmap, radius: Int): Bitmap {
         val w = source.width

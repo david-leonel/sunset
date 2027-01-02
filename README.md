@@ -1,7 +1,7 @@
 # Sunset
 
 A games launcher for Android handhelds, developed on an AYN Odin 3 Portal. It shows your ROMs and chosen apps in a
-carousel, a row of tiles or one row per console, starts games in external emulators, and can be your home screen.
+carousel, a row of tiles or one console at a time, starts games in external emulators, and can be your home screen.
 
 How the code is organized, its known problems and the plan for it are in
 [docs/codebase-analysis.md](docs/codebase-analysis.md).
@@ -38,9 +38,7 @@ gradlew assembleDebug
 The APK is written to `app/build/outputs/apk/debug/app-debug.apk`. Install it with
 `adb install -r app/build/outputs/apk/debug/app-debug.apk`, or open the folder in Android Studio and press Run.
 
-`gradlew testDebugUnitTest` runs the unit tests (the scanner, moved games, ES-DE's game lists, the emulator and
-system files). GitHub Actions (`.github/workflows/build.yml`) builds the APK and runs them on every push and pull
-request, and keeps the APK and the test results.
+GitHub Actions (`.github/workflows/build.yml`) builds the APK on every push and pull request and keeps it.
 
 Toolchain: Gradle 9.9.4, Android Gradle Plugin 9.5.3, Kotlin 2.5.0, Jetpack Compose (BOM 2026.12.00), Room 2.8.5,
 WorkManager 2.12.0. Versions live in `gradle/libs.versions.toml`.
@@ -74,8 +72,43 @@ you go, and `Settings > Run setup again` brings it back.
   of the real one. In the game info, left and right turn the case around to show the back of the box. Each console has a
   small pixel icon in its heading and in the bottom info bar.
 
+Every page moves when you open it or move around it: covers rise into place from the middle out, list rows, apps,
+dock icons and setup cards come in as a wave from the top left, what is in focus pops up a little, and menus float
+down from their buttons. In Retro, titles type out and the motion goes in hard pixel steps. All of it is over in
+well under a second.
+
 `Settings > Animations` stops the motion that runs while nothing happens (the moving background and, in Retro, the
 swaying case) to save battery. While a game runs, Sunset draws nothing and its timers stop.
+
+## Home
+
+In the Groups menu style Sunset starts on **Home** (the first entry of the view menu), and the Home button
+and B with nothing open come back to it. It shows, top to bottom:
+
+- **The game at the top:** the one played last ("Continue"), or the one in focus below: its cover (or the app's
+  icon), which turns in whenever the game changes, its title, console, play time, achievements and description,
+  over its background picture (ES-DE's fan art, SteamGridDB's hero image or its cover). A plays it, holding A opens its game info, X edits it.
+- **Jump back in:** the games and apps started from Sunset, newest first (while nothing was played yet, the newest
+  games in the library).
+- **Your corner**, four cards:
+  - **RetroAchievements:** your points, how many achievements you unlocked in the games Sunset matched, how many
+    you mastered, and the badges of your unlocks of the last 30 days. Signed out, A opens Settings.
+  - **Milestones:** ten trophies of Sunset's own, in bronze, silver and gold, worked out from your library (start a
+    game, play for an hour, play on 3 systems, mark 10 favorites, put 5 games in a collection, 100 games, 50
+    sessions, 10 hours, 5 hours in one game, 8 systems) and the next one to go for. A "Trophy unlocked" banner
+    drops in the first time Home shows one you reached.
+  - **Your play:** play time in all, sessions, games and systems, and bars for the systems you played longest.
+  - **Pick for you:** a game you never started (or not for a month). Y shuffles, rolling through your games like
+    a slot machine; A plays it.
+- **Favorites** and **New in your library.**
+
+The bottom info bar greets you with the day and the time, since the Groups style hides Android's status bar.
+
+Up and down move between these rows (up from the top one reaches the top bar, down from the last one the status
+button), left and right along one. The animations: the page slides in, covers rise into place one after the
+other and pop up when in focus, the picture drifts slowly and, in Retro, comes and goes in a dithered dissolve,
+titles type out, numbers count up, bars fill, and trophies glint now and then. With `Settings > Animations` off,
+the picture and the glints hold still. Nothing runs while a game covers Sunset.
 
 ## Descriptions and videos (ES-DE, ScreenScraper)
 
@@ -120,8 +153,8 @@ Downloaded manuals are kept up to 300 MB, the ones opened longest ago deleted fi
 Sign in under `Settings > RetroAchievements` with your user name and web API key (on retroachievements.org:
 Settings, then Keys). The key stays on the device and isn't in backups; Sunset only reads your progress.
 
-The bottom info bar then shows a trophy and "12/40" for the game in focus, and the game info has an Achievements
-tab (L1): how many you unlocked (and how many in hardcore), your points, a progress bar, and every achievement
+The bottom info bar then shows a trophy and "12/40" for the game in focus, the Home view your points and latest
+unlocks, and the game info has an Achievements tab (L1): how many you unlocked (and how many in hardcore), your points, a progress bar, and every achievement
 with its badge, what it asks, its points and when you earned it.
 
 Games are found the way RetroAchievements' emulators find them: by a hash of the file (less a copier header for
@@ -214,8 +247,8 @@ The World Warrior") from a list made from ES-DE's MAME names. A name you edited 
 
 ## Recomps (Peanuts Native, Banana Native, Recompa)
 
-Games that run natively instead of in an emulator are listed in the Groups menu style's **Recomps** view, one row per
-app. In the other menu styles each app is a system of its own ("Peanuts Native", "Banana Native", "Recompa").
+Games that run natively instead of in an emulator are listed in the Groups menu style's **Recomps** view, one entry
+per app in its menu. In the other menu styles each app is a system of its own ("Peanuts Native", "Banana Native", "Recompa").
 
 **[Peanuts Native](https://github.com/igawa6/peanuts-native)** builds Switch games you own into native code and plays
 them in its own app. Sunset lists every game it has finished building. Set it up once:
@@ -241,16 +274,16 @@ the Apps page, and so do ports you installed some other way. To fetch this, Suns
 
 | Input | Action |
 |---|---|
-| D-pad left / right | Move through the games |
+| D-pad left / right | Move through the games (Groups: they go round, past the last comes the first) |
 | A | Launch the selected game. Groups: launches when you let go; hold it for half a second to open the game info instead |
-| X or Y | Edit the selected game (Groups: X edits, Y opens the console's menu to collapse it or change its sort order) |
+| X or Y | Edit the selected game (Groups: X edits, Y opens the sort menu) |
 | L1 / R1 | Previous / next platform (Groups: Favorites and collections; in the game info, L1 changes tabs and R1 shows the video) |
 | L2 / R2 | Previous / next letter (A-Z order), otherwise ten games back / ahead |
-| D-pad down / up | Tiles view: move to the dock and back. Groups: move between consoles; up from the first one reaches the view menu, A opens it, and down from the last one reaches the status button. A on a collapsed console opens it again. In the Android view the D-pad moves through the apps as on the Apps page; up from the top row reaches the view menu and down from the bottom row the status button |
+| D-pad down / up | Tiles view: move to the dock and back. Groups Home view: move between its rows. Groups (Emulation and Recomps): up from the games reaches the console's name and its sort button (left / right between them, A on the name drops down a menu of all consoles to pick from, A on the sort button the sort orders, B or down back to the games), up again the view menu, and down from the games the status button. In the Android view the D-pad moves through the apps as on the Apps page; up from the top row reaches the view menu and down from the bottom row the status button |
 | D-pad left / right on the top bar | Groups: move between the view menu, Search and Settings |
 | Select | Apps page |
 | Start | Settings |
-| B | Back |
+| B | Back (Groups: with nothing open, to the Home view) |
 | Touch | Tap the selected game to launch it, long-press to edit (Groups: long-press opens the game info) |
 
 **Game info (Groups):** hold A on a game, or long-press it, to see everything about it over the games view: its
@@ -271,7 +304,7 @@ field and B closes. On the touch screen, tap a result to play it or long-press i
 **Status (Groups):** the Groups menu style hides Android's status bar on every screen, Settings and the setup
 included (swipe down from the top to see it for a moment). The bottom info bar, which shows the console and the game in focus (or the app, in the
 Android view), has a battery button at the right instead: it shows a bolt while charging and turns red at 15%. Tap
-it, or go down past the last console and press A, to open the status panel: the time and date, then a line each
+it, or go down from the games and press A, to open the status panel: the time and date, then a line each
 for battery, volume, brightness, Wi-Fi, mobile signal, Bluetooth, airplane mode, Do not disturb, VPN (while it is
 on) and Android's settings, then your notifications. Up / down move, left / right set the volume and brightness, A
 opens what is selected (Android's own Wi-Fi panel, Bluetooth page and so on, since apps can't switch those), X
@@ -280,7 +313,7 @@ opens: brightness ("Modify system settings"), Do not disturb ("Do Not Disturb ac
 ("Notification access"). The Wi-Fi network's name isn't shown: it would need the location permission.
 
 **Home:** while Sunset is the home app, the Home button goes back to the games view from anywhere (Settings, the
-Apps page) and closes whatever is open.
+Apps page) and closes whatever is open; in the Groups style, to its Home view (see Home, above).
 
 If A and B are the wrong way round: `Settings > Swap A and B buttons`.
 

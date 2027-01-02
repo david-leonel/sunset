@@ -11,6 +11,7 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -44,8 +45,8 @@ private enum class Screen { Games, Apps, Settings, Setup }
 @Composable
 fun SunsetRoot(vm: RootViewModel = viewModel()) {
     var screen by rememberSaveable { mutableStateOf(Screen.Games) }
-    // The view picked in the Groups menu style's top bar. Starts on Emulation every time the app starts.
-    var libraryView by rememberSaveable { mutableStateOf(LibraryView.EMULATION) }
+    // The view picked in the Groups menu style's top bar. Starts on Home every time the app starts.
+    var libraryView by rememberSaveable { mutableStateOf(LibraryView.HOME) }
     val snackbar = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
 
@@ -64,10 +65,16 @@ fun SunsetRoot(vm: RootViewModel = viewModel()) {
     // hidden on every screen (Settings, the Apps page, the setup) instead of coming back with them.
     if (settings.menuStyle == MenuStyle.GROUPS) HideStatusBar()
 
-    // Home, while Sunset is the home app: back to the games view. The games screens close their
-    // own overlays on the same count. The setup isn't left this way (it shows until it is done).
+    // Home, while Sunset is the home app: back to the games view, on its Home view in the Groups
+    // style. The games screens close their own overlays on the same count. The setup isn't left this
+    // way (it shows until it is done).
     val homePresses by vm.homePresses.collectAsStateWithLifecycle()
-    LaunchedEffect(homePresses) { if (homePresses > 0) screen = Screen.Games }
+    LaunchedEffect(homePresses) {
+        if (homePresses > 0) {
+            screen = Screen.Games
+            libraryView = LibraryView.HOME
+        }
+    }
 
     // This app can be the home screen, so "back" must never close it.
     BackHandler { if (screen != Screen.Games) screen = Screen.Games }
@@ -127,32 +134,35 @@ fun SunsetRoot(vm: RootViewModel = viewModel()) {
                     artworkUri = previewArtwork, artBlur = settings.artBlur, artDim = settings.artDim,
                 )
             }
-            Crossfade(targetState = visible, label = "screen") { current ->
-                when (current) {
-                    Screen.Games -> GamesRoute(
-                        libraryView = libraryView,
-                        onViewChange = { libraryView = it },
-                        accent = accent,
-                        homePresses = homePresses,
-                        onLaunch = { launchWithAnimation(it) },
-                        onFocusedArtwork = { focusedArtwork = it },
-                        onOpenApps = { screen = Screen.Apps },
-                        onOpenSettings = { screen = Screen.Settings },
-                    )
-                    Screen.Apps -> AppsRoute(
-                        onBack = { screen = Screen.Games },
-                        onOpenSettings = { screen = Screen.Settings },
-                    )
-                    Screen.Setup -> SetupRoute(
-                        previewArtwork = previewArtwork,
-                        onFinished = { screen = Screen.Games },
-                    )
-                    Screen.Settings -> SettingsRoute(
-                        previewArtwork = previewArtwork,
-                        onBack = { screen = Screen.Games },
-                        onRunSetup = { screen = Screen.Setup },
-                        onMessage = { scope.launch { snackbar.showSnackbar(it) } },
-                    )
+            // The screens can tell whether the start-up curtain still covers them.
+            CompositionLocalProvider(LocalCurtainUp provides !coversReady) {
+                Crossfade(targetState = visible, label = "screen") { current ->
+                    when (current) {
+                        Screen.Games -> GamesRoute(
+                            libraryView = libraryView,
+                            onViewChange = { libraryView = it },
+                            accent = accent,
+                            homePresses = homePresses,
+                            onLaunch = { launchWithAnimation(it) },
+                            onFocusedArtwork = { focusedArtwork = it },
+                            onOpenApps = { screen = Screen.Apps },
+                            onOpenSettings = { screen = Screen.Settings },
+                        )
+                        Screen.Apps -> AppsRoute(
+                            onBack = { screen = Screen.Games },
+                            onOpenSettings = { screen = Screen.Settings },
+                        )
+                        Screen.Setup -> SetupRoute(
+                            previewArtwork = previewArtwork,
+                            onFinished = { screen = Screen.Games },
+                        )
+                        Screen.Settings -> SettingsRoute(
+                            previewArtwork = previewArtwork,
+                            onBack = { screen = Screen.Games },
+                            onRunSetup = { screen = Screen.Setup },
+                            onMessage = { scope.launch { snackbar.showSnackbar(it) } },
+                        )
+                    }
                 }
             }
             if (LocalRetro.current) {

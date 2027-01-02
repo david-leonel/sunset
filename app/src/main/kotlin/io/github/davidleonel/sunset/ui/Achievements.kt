@@ -31,6 +31,7 @@ import io.github.davidleonel.sunset.data.Game
 import io.github.davidleonel.sunset.data.RaAchievement
 import io.github.davidleonel.sunset.data.RaGame
 import io.github.davidleonel.sunset.data.RaResult
+import io.github.davidleonel.sunset.data.RaSummary
 import kotlin.math.ceil
 import kotlin.math.floor
 import kotlin.math.roundToInt
@@ -41,6 +42,8 @@ class AchievementsActions(
     val load: suspend (game: Game, force: Boolean) -> RaResult,
     /** Whether the game's console is on RetroAchievements at all. */
     val supports: (Game) -> Boolean,
+    /** The user's points and latest unlocks (the Home view); null when they couldn't be read. */
+    val summary: suspend () -> RaSummary? = { null },
 )
 
 val TROPHY = PixelArt(

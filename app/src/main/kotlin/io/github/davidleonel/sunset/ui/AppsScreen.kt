@@ -28,6 +28,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.ListItemDefaults
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -84,7 +85,7 @@ fun AppsScreen(
             IconButton(onClick = onBack) {
                 Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back to games")
             }
-            Text("Apps", style = MaterialTheme.typography.titleLarge, modifier = Modifier.padding(start = 4.dp))
+            ThemedTitle("Apps", MaterialTheme.typography.titleLarge, LocalContentColor.current, Modifier.padding(start = 4.dp))
             Spacer(Modifier.weight(1f))
             IconButton(onClick = onOpenSettings) {
                 Icon(Icons.Default.Settings, contentDescription = "Settings")
@@ -130,6 +131,8 @@ internal fun AppsGrid(
 ) {
     var menuFor by remember { mutableStateOf<Game?>(null) }
     val sorted = remember(apps) { apps.sortedBy { it.title.lowercase() } }
+    // The tiles come in as a wave from the top left when the grid shows.
+    val entrance = rememberEntrance()
 
     Box(modifier) {
         if (sorted.isEmpty()) {
@@ -162,7 +165,8 @@ internal fun AppsGrid(
                         swapAB = swapAB,
                         onLaunch = { onLaunch(game) },
                         onMenu = { menuFor = game },
-                        modifier = (if (index == focusTargetIndex) Modifier.focusRequester(focusTarget) else Modifier)
+                        modifier = Modifier.riseInPlace(entrance, distance = 30.dp, shrink = true)
+                            .then(if (index == focusTargetIndex) Modifier.focusRequester(focusTarget) else Modifier)
                             .onFocusChanged { if (it.isFocused) onTileFocused(index) },
                     )
                 }
@@ -230,7 +234,7 @@ private fun AppTile(
             .padding(12.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        EntryIcon(game, size = 56.dp)
+        EntryIcon(game, size = 56.dp, modifier = Modifier.focusPop(focused, amount = 0.14f, lift = 3.dp))
         Text(
             game.title,
             style = MaterialTheme.typography.labelMedium,

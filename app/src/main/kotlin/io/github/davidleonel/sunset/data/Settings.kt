@@ -21,8 +21,8 @@ data class Settings(
     val sortOrder: SortOrder = SortOrder.RECENT,
     /** Groups menu style: the sort order picked for one console. Consoles without one use [sortOrder]. */
     val groupSorts: Map<String, SortOrder> = emptyMap(),
-    /** Groups menu style: consoles folded down to their name. */
-    val collapsedGroups: Set<String> = emptySet(),
+    /** Home view: the milestones whose "trophy unlocked" banner has been shown. */
+    val milestonesSeen: Set<String> = emptySet(),
     /** Ids of the apps in the dock, in order. */
     val dockIds: List<Long> = emptyList(),
     val backgroundStyle: BackgroundStyle = BackgroundStyle.NONE,
@@ -76,7 +76,7 @@ class SettingsStore(private val prefs: Prefs) {
         squareArt = prefs.squareArt,
         sortOrder = prefs.sortOrder,
         groupSorts = prefs.groupSorts,
-        collapsedGroups = prefs.collapsedGroups,
+        milestonesSeen = prefs.milestonesSeen,
         dockIds = prefs.dockIds,
         backgroundStyle = prefs.backgroundStyle,
         backgroundPalette = prefs.backgroundPalette,

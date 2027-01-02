@@ -81,8 +81,6 @@ private class PixelGrid(val cell: Float, val cols: Int, val rows: Int)
 
 // ------------------------------------------------------------------ sky
 
-/** The 4x4 Bayer matrix: the classic ordered dithering pattern. */
-private val BAYER = intArrayOf(0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5)
 
 /**
  * A dusk sky one pixel per cell: dark at the top, the second base colour in the middle and a glow of

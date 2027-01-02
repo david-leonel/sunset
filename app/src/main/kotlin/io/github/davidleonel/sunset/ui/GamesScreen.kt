@@ -43,7 +43,9 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -534,6 +536,8 @@ fun GamesScreen(
                             horizontalAlignment = Alignment.CenterHorizontally,
                         ) {
                             composeKey(activeFilter) {
+                            // Every filter's covers rise in, the middle one first.
+                            val entrance = rememberEntrance()
                             HorizontalPager(
                                 state = pagerState,
                                 modifier = Modifier.fillMaxWidth(),
@@ -555,9 +559,11 @@ fun GamesScreen(
                                         scope.launch { pagerState.animateScrollToPage(page) }
                                     }
                                 }
+                                // Read without observing, so moving the carousel doesn't recompose every page.
+                                val order = remember { Snapshot.withoutReadObservation { (page - pagerState.currentPage).absoluteValue } }
                                 // Scale only. Changing alpha here would flatten the card into an
                                 // offscreen layer and clip its shadow at the edges.
-                                val scaled = Modifier.height(cardHeight).graphicsLayer {
+                                val scaled = Modifier.riseIn(entrance, order, distance = 60.dp).height(cardHeight).graphicsLayer {
                                     val scale = lerp(1f, 0.84f, distance())
                                     scaleX = scale
                                     scaleY = scale
@@ -603,12 +609,7 @@ fun GamesScreen(
                                         Modifier.padding(top = 16.dp, start = 32.dp, end = 32.dp),
                                         horizontalAlignment = Alignment.CenterHorizontally,
                                     ) {
-                                        Text(
-                                            current.title,
-                                            style = MaterialTheme.typography.titleLarge,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                        )
+                                        ThemedTitle(current.title, MaterialTheme.typography.titleLarge, LocalContentColor.current)
                                         Text(
                                             current.subtitle(),
                                             style = MaterialTheme.typography.bodyMedium,
@@ -751,29 +752,33 @@ internal fun GameCard(
             // Only shown for games without artwork (or whose artwork file can't be read), so a cover
             // that is still loading never flashes the title first.
             var artworkFailed by remember(game.artworkUri) { mutableStateOf(false) }
-            if (game.artworkUri == null || artworkFailed) Column(
-                Modifier.fillMaxSize().padding(16.dp),
-                verticalArrangement = Arrangement.Center,
-                horizontalAlignment = Alignment.CenterHorizontally,
-            ) {
-                if (game.kind != GameKind.ROM) {
-                    EntryIcon(game, size = 64.dp)
-                    Spacer(Modifier.height(12.dp))
+            if (game.artworkUri == null || artworkFailed) BoxWithConstraints(Modifier.fillMaxSize()) {
+                // Small covers (the Home view's rows) get smaller type, so words aren't broken up.
+                val small = maxWidth < 124.dp
+                Column(
+                    Modifier.fillMaxSize().padding(if (small) 8.dp else 16.dp),
+                    verticalArrangement = Arrangement.Center,
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    if (game.kind != GameKind.ROM) {
+                        EntryIcon(game, size = if (small) 44.dp else 64.dp)
+                        Spacer(Modifier.height(if (small) 8.dp else 12.dp))
+                    }
+                    Text(
+                        game.subtitle(),
+                        style = if (small) MaterialTheme.typography.labelSmall else MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        textAlign = TextAlign.Center,
+                    )
+                    Text(
+                        game.title,
+                        style = if (small) MaterialTheme.typography.titleSmall else MaterialTheme.typography.titleMedium,
+                        textAlign = TextAlign.Center,
+                        maxLines = 5,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(top = if (small) 4.dp else 8.dp),
+                    )
                 }
-                Text(
-                    game.subtitle(),
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    textAlign = TextAlign.Center,
-                )
-                Text(
-                    game.title,
-                    style = MaterialTheme.typography.titleMedium,
-                    textAlign = TextAlign.Center,
-                    maxLines = 5,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.padding(top = 8.dp),
-                )
             }
             if (game.artworkUri != null) {
                 CoverImage(
@@ -872,7 +877,7 @@ internal fun EmptyState(
 internal fun HintBar(
     swapAB: Boolean,
     modifier: Modifier = Modifier,
-    /** Groups menu style: Y opens the console's menu (collapse, sort order). */
+    /** Groups menu style: Y opens the console's sort menu. */
     consoleMenu: Boolean = false,
 ) {
     Row(
@@ -885,7 +890,7 @@ internal fun HintBar(
             // Groups: holding the same button opens the game info.
             if (consoleMenu) Hint(listOf(if (swapAB) "Hold B" else "Hold A"), "Info")
             Hint(listOf("X"), "Edit")
-            if (consoleMenu) Hint(listOf("Y"), "Collapse / sort")
+            if (consoleMenu) Hint(listOf("Y"), "Sort")
         }
         Spacer(Modifier.weight(1f))
         Row(horizontalArrangement = Arrangement.spacedBy(18.dp), verticalAlignment = Alignment.CenterVertically) {
